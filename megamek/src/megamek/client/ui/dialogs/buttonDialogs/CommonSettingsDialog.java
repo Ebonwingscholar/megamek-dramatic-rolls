@@ -406,6 +406,7 @@ public class CommonSettingsDialog extends AbstractButtonDialog
     private JCheckBox advancedShowDrawTime;
     private JCheckBox advancedSkipSavePrompt;
     private JCheckBox advancedSaveLobbyOnStart;
+    private JCheckBox advancedDiceRevealEnabled;
     private JSpinner advancedLobbyBackupsToKeep;
     /** Upper limit of the "Lobby backups to keep" field; {@code 0} means keep every backup. */
     private static final int MAX_LOBBY_BACKUPS_TO_KEEP = 1000;
@@ -4639,6 +4640,9 @@ public class CommonSettingsDialog extends AbstractButtonDialog
               "AdvancedOptions.LobbyBackupsToKeep", advancedLobbyBackupsToKeep);
         comps.add(List.of(createAdvancedLobbyBackupGrid(lobbyBackupsToKeepLabel, advancedLobbyBackupsToKeep)));
 
+        advancedDiceRevealEnabled = advancedCheckBox("AdvancedOptions.DiceReveal");
+        comps.add(List.of(advancedDiceRevealEnabled));
+
         loadAdvancedSettingsControls();
         return createSettingsPanel(comps);
     }
@@ -4718,6 +4722,7 @@ public class CommonSettingsDialog extends AbstractButtonDialog
         advancedSkipSavePrompt.setSelected(GUIP.getNoSaveNag());
         advancedSaveLobbyOnStart.setSelected(GUIP.getSaveLobbyOnStart());
         advancedLobbyBackupsToKeep.setValue(Math.clamp(GUIP.getLobbyBackupsToKeep(), 0, MAX_LOBBY_BACKUPS_TO_KEEP));
+        advancedDiceRevealEnabled.setSelected(GUIP.getBoolean(GUIPreferences.ADVANCED_DICE_REVEAL_ENABLED));
     }
 
     private void saveAdvancedSettingsControls() {
@@ -4739,6 +4744,7 @@ public class CommonSettingsDialog extends AbstractButtonDialog
             advancedSaveLobbyOnStart.isSelected());
         GUIP.setValue(GUIPreferences.ADVANCED_LOBBY_BACKUPS_TO_KEEP,
             (int) advancedLobbyBackupsToKeep.getValue());
+        GUIP.setValue(GUIPreferences.ADVANCED_DICE_REVEAL_ENABLED, advancedDiceRevealEnabled.isSelected());
     }
 
     @Override

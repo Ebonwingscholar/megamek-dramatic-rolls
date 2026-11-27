@@ -417,6 +417,7 @@ public class ClientGUI extends AbstractClientGUI
     private JFileChooser dlgSaveList;
     private JFileChooser dlgSaveGifList;
     private final Client client;
+    private final DiceRevealQueueController diceRevealQueueController;
     /** Shared by the deployment and movement displays, which are rebuilt every phase. */
     private final AutomaticEjectionWarning automaticEjectionWarning = new AutomaticEjectionWarning(this);
 
@@ -506,6 +507,7 @@ public class ClientGUI extends AbstractClientGUI
     public ClientGUI(Client client, MegaMekController c) {
         super(client);
         this.client = client;
+        diceRevealQueueController = new DiceRevealQueueController(this);
         controller = c;
         initializeSpriteHandlers();
         panMain.setLayout(cardsMain);
@@ -1766,6 +1768,7 @@ public class ClientGUI extends AbstractClientGUI
             return;
         }
 
+        diceRevealQueueController.dispose();
         // Capture window positions before anything is torn down.
         saveSettings();
 
@@ -3508,6 +3511,7 @@ public class ClientGUI extends AbstractClientGUI
 
         @Override
         public void gamePhaseChange(GamePhaseChangeEvent e) {
+            diceRevealQueueController.phaseChanged(e.getOldPhase());
             for (IBoardView bv : boardViews()) {
                 // This is a really lame place for this, but I couldn't find a
                 // better one without making massive changes (which didn't seem
@@ -3617,6 +3621,7 @@ public class ClientGUI extends AbstractClientGUI
 
         @Override
         public void gameEnd(GameEndEvent e) {
+            diceRevealQueueController.dispose();
             getBoardView().clearMovementData();
             clearFieldOfFire();
             clearTemporarySprites();
@@ -4383,6 +4388,11 @@ public class ClientGUI extends AbstractClientGUI
             case GUIPreferences.UNIT_DISPLAY_ENABLED, GUIPreferences.UNIT_DISPLAY_LOCATION ->
                   setUnitDisplayVisible(GUIP.getUnitDisplayEnabled());
             case GUIPreferences.FORCE_DISPLAY_ENABLED -> setForceDisplayVisible(GUIP.getForceDisplayEnabled());
+            case GUIPreferences.ADVANCED_DICE_REVEAL_ENABLED -> {
+                if (!GUIP.getBoolean(GUIPreferences.ADVANCED_DICE_REVEAL_ENABLED)) {
+                    diceRevealQueueController.dispose();
+                }
+            }
             case GUIPreferences.MINI_REPORT_ENABLED, GUIPreferences.MINI_REPORT_LOCATION ->
                   setMiniReportVisible(GUIP.getMiniReportEnabled());
             case GUIPreferences.DOCK_ON_LEFT, GUIPreferences.DOCK_MULTIPLE_ON_Y_AXIS -> {

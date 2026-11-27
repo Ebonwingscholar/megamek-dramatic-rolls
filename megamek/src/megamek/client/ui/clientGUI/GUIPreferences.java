@@ -84,6 +84,7 @@ public class GUIPreferences extends PreferenceStoreProxy {
     public static final String ADVANCED_KEY_REPEAT_DELAY = "AdvancedKeyRepeatDelay";
     public static final String ADVANCED_KEY_REPEAT_RATE = "AdvancedKeyRepeatRate";
     public static final String ADVANCED_SHOW_FPS = "AdvancedShowFPS";
+    public static final String ADVANCED_DICE_REVEAL_ENABLED = "AdvancedDiceRevealEnabled";
     // Testing/observer aid: reveal otherwise-obscured artillery markers (e.g. enemy incoming) on the local view only
     public static final String ADVANCED_REVEAL_OBSCURED_ARTILLERY = "AdvancedRevealObscuredArtillery";
     // Testing aid: have Princess paint her artillery heat map (predicted impacts + chosen targets) on the board
@@ -608,6 +609,7 @@ public class GUIPreferences extends PreferenceStoreProxy {
         store.setDefault(ADVANCED_KEY_REPEAT_DELAY, 0);
         store.setDefault(ADVANCED_KEY_REPEAT_RATE, 20);
         store.setDefault(ADVANCED_SHOW_FPS, false);
+        store.setDefault(ADVANCED_DICE_REVEAL_ENABLED, true);
         store.setDefault(SHOW_COORDS, true);
 
         setDefault(PLANETARY_CONDITIONS_COLOR_TITLE, Color.WHITE);
