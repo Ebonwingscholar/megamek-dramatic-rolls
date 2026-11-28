@@ -34,6 +34,7 @@
 
 package megamek.client.ui.widget.mapset;
 
+import java.awt.Shape;
 import java.util.Set;
 import java.util.Vector;
 
@@ -50,6 +51,13 @@ public interface DisplayMapSet {
     Vector<BackGroundDrawer> getBackgroundDrawers();
 
     void setEntity(Entity e);
+
+    /**
+     * Returns the exact armor polygon for a location, in PicMap content coordinates.
+     */
+    default Shape getArmorLocationShape(int location, boolean rear) {
+        return null;
+    }
 
     /**
      * Stripes the given locations to show that they have taken a critical hit. The locations are colored by how

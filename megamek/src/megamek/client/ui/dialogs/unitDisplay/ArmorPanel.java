@@ -34,6 +34,7 @@ package megamek.client.ui.dialogs.unitDisplay;
 
 import java.awt.Dimension;
 import java.awt.Rectangle;
+import java.awt.Shape;
 import java.io.Serial;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -111,6 +112,7 @@ public class ArmorPanel extends PicMap {
 
     /** Whether the diagram enlarges itself to fill the space it is given, rather than staying at its drawn size. */
     private boolean fitToWindow = false;
+    private DisplayMapSet displayedMapSet;
 
     /** How far the diagram may be enlarged to fill its space, past which its bitmap frames turn blocky. */
     private static final double MAX_FIT_SCALE = 2.5;
@@ -333,6 +335,7 @@ public class ArmorPanel extends PicMap {
             logger.info("The armor panel is null");
             return;
         }
+        displayedMapSet = ams;
         ams.setEntity(en);
         // shading the locations that took a crit has to follow setEntity, which colors them by their damage. The
         // editor sets the locations itself to preview staged crits; otherwise shade the ones the unit really has.
@@ -344,6 +347,13 @@ public class ArmorPanel extends PicMap {
         }
         onResize();
         update();
+    }
+
+    /**
+     * Returns the current diagram's exact armor polygon in PicMap content coordinates.
+     */
+    public Shape getArmorLocationShape(int location, boolean rear) {
+        return displayedMapSet == null ? null : displayedMapSet.getArmorLocationShape(location, rear);
     }
 
     /**

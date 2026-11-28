@@ -41,6 +41,7 @@ import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Image;
 import java.awt.Polygon;
+import java.awt.Shape;
 import java.util.Set;
 import java.util.Vector;
 import javax.swing.JComponent;
@@ -48,11 +49,11 @@ import javax.swing.JComponent;
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.GUIPreferences;
-import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.BackGroundDrawer;
 import megamek.client.ui.widget.SkinXMLHandler;
 import megamek.client.ui.widget.UnitDisplaySkinSpecification;
 import megamek.client.ui.widget.WidgetUtils;
+import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.picmap.PMAreasGroup;
 import megamek.client.ui.widget.picmap.PMPicPolygonalArea;
 import megamek.client.ui.widget.picmap.PMSimpleLabel;
@@ -234,6 +235,15 @@ public class TripodMekMapSet implements DisplayMapSet {
     @Override
     public Vector<BackGroundDrawer> getBackgroundDrawers() {
         return bgDrawers;
+    }
+
+    @Override
+    public Shape getArmorLocationShape(int location, boolean rear) {
+        int areaIndex = (rear ? REAR_AREA_OFFSET : 0) + location;
+        if (areaIndex < 0 || areaIndex >= areas.length || areas[areaIndex] == null) {
+            return null;
+        }
+        return areas[areaIndex].getAreaShape();
     }
 
     @Override

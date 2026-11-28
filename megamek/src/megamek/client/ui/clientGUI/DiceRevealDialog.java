@@ -31,11 +31,16 @@ import java.awt.Image;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Area;
+import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -44,7 +49,9 @@ import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import javax.imageio.ImageIO;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
@@ -170,7 +177,7 @@ public final class DiceRevealDialog extends JDialog {
         targetCard.setUnit(target == null ? "" : target.getShortName(),
               "", imageFor(tilesetManager, target));
         updateDamageSummary(step);
-        hitDiagram.displayTarget(target, step, step.hit() ? step.hitLocations() : java.util.List.of());
+        hitDiagram.displayTarget(target, step, step.hit() ? step.damageChanges() : java.util.List.of());
         playRollSound();
         animationStart = System.nanoTime();
         animationTimer.start();
@@ -647,25 +654,6 @@ public final class DiceRevealDialog extends JDialog {
     }
 
     private static final class HitDiagramPanel extends JPanel {
-        private static final Map<Integer, int[]> MEK_MARKERS = Map.of(
-              Mek.LOC_HEAD, new int[] { 62, 12 },
-              Mek.LOC_CENTER_TORSO, new int[] { 62, 77 },
-              Mek.LOC_LEFT_TORSO, new int[] { 39, 67 },
-              Mek.LOC_RIGHT_TORSO, new int[] { 85, 67 },
-              Mek.LOC_LEFT_ARM, new int[] { 14, 79 },
-              Mek.LOC_RIGHT_ARM, new int[] { 111, 79 },
-              Mek.LOC_LEFT_LEG, new int[] { 37, 121 },
-              Mek.LOC_RIGHT_LEG, new int[] { 87, 121 });
-        private static final Map<Integer, int[]> MEK_HIGHLIGHTS = Map.of(
-              Mek.LOC_HEAD, new int[] { 53, 5, 18, 24 },
-              Mek.LOC_CENTER_TORSO, new int[] { 48, 45, 28, 37 },
-              Mek.LOC_LEFT_TORSO, new int[] { 27, 38, 25, 34 },
-              Mek.LOC_RIGHT_TORSO, new int[] { 72, 38, 25, 34 },
-              Mek.LOC_LEFT_ARM, new int[] { 4, 39, 22, 47 },
-              Mek.LOC_RIGHT_ARM, new int[] { 103, 39, 22, 47 },
-              Mek.LOC_LEFT_LEG, new int[] { 26, 88, 23, 41 },
-              Mek.LOC_RIGHT_LEG, new int[] { 76, 88, 23, 41 });
-
         private final ArmorPanel armorPanel;
         private final JPanel diagramCards = new JPanel(new java.awt.CardLayout());
         private final JLabel unavailableLabel = new JLabel(
@@ -673,8 +661,8 @@ public final class DiceRevealDialog extends JDialog {
         private Entity target;
         private Entity snapshotEntity;
         private DiceRevealStep step;
-        private java.util.List<String> pendingHitLocations = java.util.List.of();
-        private java.util.List<String> hitLocations = java.util.List.of();
+        private java.util.List<DiceRevealStep.DamageLocationChange> pendingHitLocations = java.util.List.of();
+        private java.util.List<DiceRevealStep.DamageLocationChange> hitLocations = java.util.List.of();
 
         private HitDiagramPanel(Game game) {
             super(new BorderLayout());
@@ -695,7 +683,7 @@ public final class DiceRevealDialog extends JDialog {
 
         private void displayTarget(Entity target,
                                    DiceRevealStep step,
-                                   java.util.List<String> locations) {
+                                   java.util.List<DiceRevealStep.DamageLocationChange> locations) {
             this.target = target;
             this.step = step;
             pendingHitLocations = java.util.List.copyOf(locations);
@@ -755,43 +743,88 @@ public final class DiceRevealDialog extends JDialog {
             if (!(target instanceof Mek) || hitLocations.isEmpty()) {
                 return;
             }
-            java.awt.Rectangle bounds = armorPanel.getContentBounds();
-            if (bounds == null || bounds.width <= 0 || bounds.height <= 0) {
-                return;
-            }
             Graphics2D g = (Graphics2D) graphics.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             double scale = armorPanel.getDisplayScale();
-            for (int location = 0; location < target.locations(); location++) {
-                String name = target.getLocationName(location);
-                if (name == null || !hitLocations.contains(name)) {
+            AffineTransform scaleTransform = AffineTransform.getScaleInstance(scale, scale);
+            Set<HitLocation> renderedLocations = new HashSet<>();
+            for (DiceRevealStep.DamageLocationChange change : hitLocations) {
+                HitLocation hitLocation = new HitLocation(change.location(), change.rear());
+                if (!renderedLocations.add(hitLocation)) {
                     continue;
                 }
-                int[] marker = MEK_MARKERS.get(location);
-                int[] highlight = MEK_HIGHLIGHTS.get(location);
-                if (marker == null || highlight == null) {
+                Shape locationShape = armorPanel.getArmorLocationShape(change.location(), change.rear());
+                if (locationShape == null) {
                     continue;
                 }
-                int x = (int) ((bounds.x + marker[0] * bounds.width / 190.0) * scale);
-                int y = (int) ((bounds.y + marker[1] * bounds.height / 230.0) * scale);
-                int ringX = (int) ((bounds.x + highlight[0] * bounds.width / 190.0) * scale);
-                int ringY = (int) ((bounds.y + highlight[1] * bounds.height / 230.0) * scale);
-                int ringWidth = (int) (highlight[2] * bounds.width / 190.0 * scale);
-                int ringHeight = (int) (highlight[3] * bounds.height / 230.0 * scale);
-                g.setColor(new Color(0xE71920));
-                g.setStroke(new BasicStroke(Math.max(1.5f, (float) (2.0 * scale))));
-                g.drawRoundRect(ringX, ringY, ringWidth, ringHeight, 10, 10);
-                int diameter = Math.max(6, (int) Math.round(8 * scale));
-                int radius = diameter / 2;
+                Shape scaledShape = scaleTransform.createTransformedShape(locationShape);
+                paintExteriorOutline(g, scaledShape);
+
+                Point2D anchor = markerAnchor(locationShape, change.location(), change.rear());
+                Point2D scaledAnchor = scaleTransform.transform(anchor, null);
+                int x = (int) Math.round(scaledAnchor.getX());
+                int y = (int) Math.round(scaledAnchor.getY());
+                g.setColor(new Color(0x252A32));
+                g.fillOval(x - 5, y - 5, 10, 10);
                 g.setColor(Color.WHITE);
-                g.fillOval(x - radius - 1, y - radius - 1, diameter + 2, diameter + 2);
+                g.drawOval(x - 4, y - 4, 8, 8);
                 g.setColor(new Color(0xD71920));
-                g.fillOval(x - radius, y - radius, diameter, diameter);
-                g.setColor(new Color(0x541015));
-                g.setStroke(new BasicStroke(Math.max(1f, (float) scale)));
-                g.drawOval(x - radius, y - radius, diameter, diameter);
+                g.fillOval(x - 3, y - 3, 6, 6);
             }
             g.dispose();
+        }
+
+        private static void paintExteriorOutline(Graphics2D graphics, Shape shape) {
+            Area darkHalo = exteriorStroke(shape, 6f);
+            graphics.setColor(new Color(0x18212B));
+            graphics.fill(darkHalo);
+            Area brightEdge = exteriorStroke(shape, 2.5f);
+            graphics.setColor(new Color(0x76F7FF));
+            graphics.fill(brightEdge);
+        }
+
+        private static Area exteriorStroke(Shape shape, float width) {
+            Area strokeArea = new Area(new BasicStroke(width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND)
+                  .createStrokedShape(shape));
+            strokeArea.subtract(new Area(shape));
+            return strokeArea;
+        }
+
+        private static Point2D markerAnchor(Shape shape, int location, boolean rear) {
+            Rectangle2D bounds = shape.getBounds2D();
+            double yFraction = rear ? 0.84 : switch (location) {
+                case Mek.LOC_HEAD -> 0.13;
+                case Mek.LOC_LEFT_LEG, Mek.LOC_RIGHT_LEG -> 0.92;
+                default -> 0.84;
+            };
+            double preferredX = bounds.getCenterX();
+            double preferredY = bounds.getY() + bounds.getHeight() * yFraction;
+            if (shape.contains(preferredX, preferredY)) {
+                return new Point2D.Double(preferredX, preferredY);
+            }
+
+            Point2D nearestInteriorPoint = new Point2D.Double(bounds.getCenterX(), bounds.getCenterY());
+            double nearestDistance = Double.POSITIVE_INFINITY;
+            for (int row = 1; row < 20; row++) {
+                double y = bounds.getY() + bounds.getHeight() * row / 20.0;
+                for (int column = 1; column < 20; column++) {
+                    double x = bounds.getX() + bounds.getWidth() * column / 20.0;
+                    if (!shape.contains(x, y)) {
+                        continue;
+                    }
+                    double dx = (x - preferredX) / bounds.getWidth();
+                    double dy = (y - preferredY) / bounds.getHeight();
+                    double distance = dx * dx + dy * dy;
+                    if (distance < nearestDistance) {
+                        nearestDistance = distance;
+                        nearestInteriorPoint.setLocation(x, y);
+                    }
+                }
+            }
+            return nearestInteriorPoint;
+        }
+
+        private record HitLocation(int location, boolean rear) {
         }
 
         @Override
