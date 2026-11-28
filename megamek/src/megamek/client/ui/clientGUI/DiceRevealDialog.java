@@ -648,14 +648,23 @@ public final class DiceRevealDialog extends JDialog {
 
     private static final class HitDiagramPanel extends JPanel {
         private static final Map<Integer, int[]> MEK_MARKERS = Map.of(
-              Mek.LOC_HEAD, new int[] { 62, 16 },
-              Mek.LOC_CENTER_TORSO, new int[] { 62, 61 },
-              Mek.LOC_LEFT_TORSO, new int[] { 40, 54 },
-              Mek.LOC_RIGHT_TORSO, new int[] { 84, 54 },
-              Mek.LOC_LEFT_ARM, new int[] { 14, 63 },
-              Mek.LOC_RIGHT_ARM, new int[] { 111, 63 },
-              Mek.LOC_LEFT_LEG, new int[] { 37, 108 },
-              Mek.LOC_RIGHT_LEG, new int[] { 87, 108 });
+              Mek.LOC_HEAD, new int[] { 62, 12 },
+              Mek.LOC_CENTER_TORSO, new int[] { 62, 77 },
+              Mek.LOC_LEFT_TORSO, new int[] { 39, 67 },
+              Mek.LOC_RIGHT_TORSO, new int[] { 85, 67 },
+              Mek.LOC_LEFT_ARM, new int[] { 14, 79 },
+              Mek.LOC_RIGHT_ARM, new int[] { 111, 79 },
+              Mek.LOC_LEFT_LEG, new int[] { 37, 121 },
+              Mek.LOC_RIGHT_LEG, new int[] { 87, 121 });
+        private static final Map<Integer, int[]> MEK_HIGHLIGHTS = Map.of(
+              Mek.LOC_HEAD, new int[] { 53, 5, 18, 24 },
+              Mek.LOC_CENTER_TORSO, new int[] { 48, 45, 28, 37 },
+              Mek.LOC_LEFT_TORSO, new int[] { 27, 38, 25, 34 },
+              Mek.LOC_RIGHT_TORSO, new int[] { 72, 38, 25, 34 },
+              Mek.LOC_LEFT_ARM, new int[] { 4, 39, 22, 47 },
+              Mek.LOC_RIGHT_ARM, new int[] { 103, 39, 22, 47 },
+              Mek.LOC_LEFT_LEG, new int[] { 26, 88, 23, 41 },
+              Mek.LOC_RIGHT_LEG, new int[] { 76, 88, 23, 41 });
 
         private final ArmorPanel armorPanel;
         private final JPanel diagramCards = new JPanel(new java.awt.CardLayout());
@@ -759,17 +768,28 @@ public final class DiceRevealDialog extends JDialog {
                     continue;
                 }
                 int[] marker = MEK_MARKERS.get(location);
-                if (marker == null) {
+                int[] highlight = MEK_HIGHLIGHTS.get(location);
+                if (marker == null || highlight == null) {
                     continue;
                 }
                 int x = (int) ((bounds.x + marker[0] * bounds.width / 190.0) * scale);
                 int y = (int) ((bounds.y + marker[1] * bounds.height / 230.0) * scale);
+                int ringX = (int) ((bounds.x + highlight[0] * bounds.width / 190.0) * scale);
+                int ringY = (int) ((bounds.y + highlight[1] * bounds.height / 230.0) * scale);
+                int ringWidth = (int) (highlight[2] * bounds.width / 190.0 * scale);
+                int ringHeight = (int) (highlight[3] * bounds.height / 230.0 * scale);
+                g.setColor(new Color(0xE71920));
+                g.setStroke(new BasicStroke(Math.max(1.5f, (float) (2.0 * scale))));
+                g.drawRoundRect(ringX, ringY, ringWidth, ringHeight, 10, 10);
+                int diameter = Math.max(6, (int) Math.round(8 * scale));
+                int radius = diameter / 2;
                 g.setColor(Color.WHITE);
-                g.fillOval(x - 9, y - 9, 18, 18);
+                g.fillOval(x - radius - 1, y - radius - 1, diameter + 2, diameter + 2);
                 g.setColor(new Color(0xD71920));
-                g.fillOval(x - 7, y - 7, 14, 14);
-                g.setColor(new Color(0x7F1015));
-                g.drawOval(x - 7, y - 7, 14, 14);
+                g.fillOval(x - radius, y - radius, diameter, diameter);
+                g.setColor(new Color(0x541015));
+                g.setStroke(new BasicStroke(Math.max(1f, (float) scale)));
+                g.drawOval(x - radius, y - radius, diameter, diameter);
             }
             g.dispose();
         }

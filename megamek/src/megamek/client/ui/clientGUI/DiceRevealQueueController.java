@@ -31,7 +31,6 @@ import javax.swing.SwingUtilities;
 
 import megamek.common.Report;
 import megamek.common.enums.GamePhase;
-import megamek.common.equipment.IArmorState;
 import megamek.common.game.Game;
 import megamek.common.units.Entity;
 
@@ -381,16 +380,16 @@ public final class DiceRevealQueueController {
             if (armorRemaining.find()) {
                 current.armorAfter = Integer.parseInt(armorRemaining.group(1));
             } else if (report.messageId == 6090) {
-                current.armorAfter = IArmorState.ARMOR_DESTROYED;
+                current.armorAfter = 0;
                 current.destroyed = true;
             } else if (internalRemaining.find()) {
                 current.internalAfter = Integer.parseInt(internalRemaining.group(1));
-            } else if (report.messageId == 6071 || report.messageId == 6115 || report.messageId == 6120
-                  || text.toLowerCase(Locale.ROOT).contains("critical")
-                  || text.toLowerCase(Locale.ROOT).contains("destroyed")) {
-                current.critical |= text.toLowerCase(Locale.ROOT).contains("critical");
-                current.destroyed |= text.toLowerCase(Locale.ROOT).contains("destroyed")
-                      || report.messageId == 6071 || report.messageId == 6115 || report.messageId == 6120;
+            } else {
+                String lowerText = text.toLowerCase(Locale.ROOT);
+                current.critical |= lowerText.contains("critical")
+                      || report.messageId == 6115 || report.messageId == 6120;
+                current.destroyed |= lowerText.contains("destroyed")
+                      || report.messageId == 6115 || report.messageId == 6120;
             }
         }
 
@@ -492,16 +491,19 @@ public final class DiceRevealQueueController {
                       Math.max(0, armorAfter) + change.armorDamage());
                 int internalBefore = Math.min(state.originalInternal(change.location()),
                       Math.max(0, internalAfter) + change.internalDamage());
+                boolean destroyed = change.destroyed() && (armorAfter == 0 || internalAfter == 0);
                 state.setArmor(change.location(), change.rear(), armorBefore);
                 state.setInternal(change.location(), internalBefore);
                 reconstructed.set(changeIndex, new DiceRevealStep.DamageLocationChange(
                       change.location(), change.locationName(), change.rear(),
-                      change.armorDamage(), change.internalDamage(), change.critical(), change.destroyed(),
+                      change.armorDamage(), change.internalDamage(), change.critical(), destroyed,
                       armorBefore, armorAfter, internalBefore, internalAfter));
             }
+            List<DiceRevealStep.DamageLocationChange> reconstructedChanges = List.copyOf(reconstructed);
             steps.set(stepIndex, new DiceRevealStep(step.attackerName(), step.attackerUnitId(), step.actionName(),
                   step.targetNumber(), step.die1(), step.die2(), step.hit(), step.targetName(), step.clusterSummary(),
-                  step.targetUnitId(), step.hitLocations(), step.damageSummary(), reconstructed,
+                  step.targetUnitId(), step.hitLocations(), damageSummary(reconstructedChanges, step.hitLocations()),
+                  reconstructedChanges,
                   state.snapshot(), afterAttack));
         }
     }

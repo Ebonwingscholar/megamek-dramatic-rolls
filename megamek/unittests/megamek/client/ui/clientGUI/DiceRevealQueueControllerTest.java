@@ -18,6 +18,7 @@
 package megamek.client.ui.clientGUI;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -189,6 +190,37 @@ class DiceRevealQueueControllerTest {
         assertEquals(7, steps.getFirst().afterAttack().getFirst().armor());
         assertEquals(7, steps.getLast().beforeAttack().getFirst().armor());
         assertEquals(5, steps.getLast().afterAttack().getFirst().armor());
+    }
+
+    @Test
+    void doesNotMarkNonFatalHitDestroyedFromLaterSectionDestroyedReport() {
+        Entity target = mock(Entity.class);
+        when(target.getId()).thenReturn(2);
+        when(target.getDisplayName()).thenReturn("Centurion");
+        when(target.locations()).thenReturn(1);
+        when(target.getLocationName(0)).thenReturn("Center Torso");
+        when(target.getLocationAbbr(0)).thenReturn("CT");
+        when(target.hasRearArmor(0)).thenReturn(false);
+        when(target.getArmor(0)).thenReturn(20);
+        when(target.getInternal(0)).thenReturn(10);
+        when(target.getOArmor(0)).thenReturn(30);
+        when(target.getOInternal(0)).thenReturn(10);
+
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Medium Laser", 2);
+        reports.add(damageReport(6065, 2, "CT"));
+        reports.add(armorRemainingReport(20));
+        reports.add(new Report(6115));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+        DiceRevealStep.DamageLocationChange change = steps.getFirst().damageChanges().getFirst();
+
+        assertEquals(20, change.armorAfter());
+        assertEquals(10, change.internalAfter());
+        assertFalse(change.destroyed());
+        assertFalse(steps.getFirst().damageSummary().contains("destroyed"));
     }
 
     private static void addWeaponAttack(List<Report> reports, String weapon, int targetId) {
