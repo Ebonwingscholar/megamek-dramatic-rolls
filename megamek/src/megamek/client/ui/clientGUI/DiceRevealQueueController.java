@@ -44,6 +44,10 @@ public final class DiceRevealQueueController {
     private static final Pattern TARGET_NUMBER = Pattern.compile("needs\\s+(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DAMAGE_AMOUNT = Pattern.compile(
           "(?:takes\\s+(\\d+)\\s+damage|([0-9]+)\\s+internal damage)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ARMOR_REMAINING = Pattern.compile(
+          "(\\d+)\\s+Armor remaining", Pattern.CASE_INSENSITIVE);
+    private static final Pattern INTERNAL_REMAINING = Pattern.compile(
+          "(\\d+)\\s+Internal Structure remaining", Pattern.CASE_INSENSITIVE);
     private static final Pattern HTML_TAG = Pattern.compile("<[^>]*>");
     private static final Set<Integer> PHYSICAL_ACTION_MESSAGES = Set.of(
           4010, 4055, 4070, 4085, 4110, 4145, 4146, 4155, 4210, 4212, 4246, 4290, 4295, 4305);
@@ -108,7 +112,7 @@ public final class DiceRevealQueueController {
         }
         steps.addAll(newSteps);
         if (dialog == null || !dialog.isDisplayable()) {
-            dialog = new DiceRevealDialog(clientGUI.getFrame(), game, this::advance, this::skipAll);
+            dialog = new DiceRevealDialog(clientGUI, game, this::advance, this::skipAll);
         }
         if (!dialog.isVisible()) {
             dialog.setVisible(true);
@@ -225,9 +229,10 @@ public final class DiceRevealQueueController {
         List<DiceRevealStep.DamageLocationChange> damageChanges = collectDamageDetails(target, reports,
               diceIndex + 1, end);
         List<String> hitLocations = hit
-              ? damageChanges.stream().map(DiceRevealStep.DamageLocationChange::locationName).distinct().sorted().toList()
+              ? damageChanges.stream().map(DiceRevealStep.DamageLocationChange::locationName).distinct().toList()
               : List.of();
         return new DiceRevealStep(attacker == null ? "Unknown attacker" : attacker.getShortName(),
+              attacker == null ? Entity.NONE : attacker.getId(),
               actionName,
               targetNumber,
               die1,
@@ -308,42 +313,67 @@ public final class DiceRevealQueueController {
                                                                                  List<Report> reports,
                                                                                  int start,
                                                                                  int end) {
-        Map<LocationKey, DamageAccumulator> details = new HashMap<>();
+        List<DamageAccumulator> details = new ArrayList<>();
+        DamageAccumulator current = null;
         for (int i = start; i < end; i++) {
             Report report = reports.get(i);
             String text = stripHtml(report.text()).replace("&nbsp;", " ");
-            int location = findLocation(target, text);
-            if (location == Entity.LOC_NONE) {
+            if (isDamageReport(report.messageId)) {
+                int location = findLocation(target, text);
+                if (location == Entity.LOC_NONE) {
+                    current = null;
+                    continue;
+                }
+                current = new DamageAccumulator(location, isRearLocation(target, location, text));
+                details.add(current);
+                Matcher damageMatcher = DAMAGE_AMOUNT.matcher(text);
+                if (damageMatcher.find()) {
+                    int amount = Integer.parseInt(damageMatcher.group(1) != null
+                          ? damageMatcher.group(1) : damageMatcher.group(2));
+                    if (report.messageId == 6065) {
+                        current.armorDamage = amount;
+                    } else {
+                        current.internalDamage = amount;
+                    }
+                }
                 continue;
             }
-
-            boolean rear = isRearLocation(target, location, text);
-            LocationKey key = new LocationKey(location, rear);
-            DamageAccumulator detail = details.computeIfAbsent(key, ignored -> new DamageAccumulator());
-            detail.critical |= text.toLowerCase(Locale.ROOT).contains("critical");
-            Matcher damageMatcher = DAMAGE_AMOUNT.matcher(text);
-            if (damageMatcher.find()) {
-                int amount = Integer.parseInt(damageMatcher.group(1) != null
-                      ? damageMatcher.group(1) : damageMatcher.group(2));
-                if (report.messageId == 6070 || report.messageId == 4595 || report.messageId == 4588) {
-                    detail.internalDamage += amount;
-                } else if (report.messageId == 6065) {
-                    detail.armorDamage += amount;
-                }
+            if (current == null) {
+                continue;
+            }
+            Matcher armorRemaining = ARMOR_REMAINING.matcher(text);
+            Matcher internalRemaining = INTERNAL_REMAINING.matcher(text);
+            if (armorRemaining.find()) {
+                current.armorAfter = Integer.parseInt(armorRemaining.group(1));
+            } else if (report.messageId == 6090) {
+                current.armorAfter = 0;
+                current.destroyed = true;
+            } else if (internalRemaining.find()) {
+                current.internalAfter = Integer.parseInt(internalRemaining.group(1));
+            } else if (report.messageId == 6071 || report.messageId == 6115 || report.messageId == 6120
+                  || text.toLowerCase(Locale.ROOT).contains("critical")
+                  || text.toLowerCase(Locale.ROOT).contains("destroyed")) {
+                current.critical |= text.toLowerCase(Locale.ROOT).contains("critical");
+                current.destroyed |= text.toLowerCase(Locale.ROOT).contains("destroyed")
+                      || report.messageId == 6071 || report.messageId == 6115 || report.messageId == 6120;
             }
         }
 
-        return details.entrySet().stream()
-              .sorted(Map.Entry.comparingByKey())
-              .map(entry -> new DiceRevealStep.DamageLocationChange(
-                    entry.getKey().location(),
-                    target.getLocationName(entry.getKey().location()),
-                    entry.getKey().rear(),
-                    entry.getValue().armorDamage,
-                    entry.getValue().internalDamage,
-                    entry.getValue().critical,
-                    0, 0, 0, 0))
+        return details.stream()
+              .map(detail -> new DiceRevealStep.DamageLocationChange(
+                    detail.location,
+                    target.getLocationName(detail.location),
+                    detail.rear,
+                    detail.armorDamage,
+                    detail.internalDamage,
+                    detail.critical,
+                    detail.destroyed,
+                    -1, detail.armorAfter, -1, detail.internalAfter))
               .toList();
+    }
+
+    private static boolean isDamageReport(int messageId) {
+        return messageId == 6065 || messageId == 6070 || messageId == 4595 || messageId == 4588;
     }
 
     private static int findLocation(Entity target, String reportText) {
@@ -397,6 +427,9 @@ public final class DiceRevealQueueController {
             if (detail.critical()) {
                 summary.set(summary.size() - 1, summary.getLast() + " (critical)");
             }
+            if (detail.destroyed()) {
+                summary.set(summary.size() - 1, summary.getLast() + " (destroyed)");
+            }
         }
         return String.join(", ", summary);
     }
@@ -411,39 +444,45 @@ public final class DiceRevealQueueController {
             }
 
             TargetDamageState state = states.computeIfAbsent(target.getId(), ignored -> new TargetDamageState(target));
-            List<DiceRevealStep.DamageLocationChange> reconstructed = new ArrayList<>();
-            for (DiceRevealStep.DamageLocationChange change : step.damageChanges()) {
-                int armorAfter = state.armor(change.location(), change.rear());
-                int internalAfter = state.internal(change.location());
+            List<DiceRevealStep.DamageLocationChange> reconstructed = new ArrayList<>(
+                  java.util.Collections.nCopies(step.damageChanges().size(), null));
+            for (int changeIndex = step.damageChanges().size() - 1; changeIndex >= 0; changeIndex--) {
+                DiceRevealStep.DamageLocationChange change = step.damageChanges().get(changeIndex);
+                int armorAfter = change.armorAfter() >= 0
+                      ? change.armorAfter() : state.armor(change.location(), change.rear());
+                int internalAfter = change.internalAfter() >= 0
+                      ? change.internalAfter() : state.internal(change.location());
                 int armorBefore = Math.min(state.originalArmor(change.location(), change.rear()),
                       armorAfter + change.armorDamage());
                 int internalBefore = Math.min(state.originalInternal(change.location()),
                       internalAfter + change.internalDamage());
                 state.setArmor(change.location(), change.rear(), armorBefore);
                 state.setInternal(change.location(), internalBefore);
-                reconstructed.add(new DiceRevealStep.DamageLocationChange(
+                reconstructed.set(changeIndex, new DiceRevealStep.DamageLocationChange(
                       change.location(), change.locationName(), change.rear(),
-                      change.armorDamage(), change.internalDamage(), change.critical(),
+                      change.armorDamage(), change.internalDamage(), change.critical(), change.destroyed(),
                       armorBefore, armorAfter, internalBefore, internalAfter));
             }
-            steps.set(stepIndex, new DiceRevealStep(step.attackerName(), step.actionName(), step.targetNumber(),
-                  step.die1(), step.die2(), step.hit(), step.targetUnitId(), step.hitLocations(),
-                  step.damageSummary(), reconstructed));
-        }
-    }
-
-    private record LocationKey(int location, boolean rear) implements Comparable<LocationKey> {
-        @Override
-        public int compareTo(LocationKey other) {
-            int byLocation = Integer.compare(location, other.location);
-            return byLocation != 0 ? byLocation : Boolean.compare(rear, other.rear);
+            steps.set(stepIndex, new DiceRevealStep(step.attackerName(), step.attackerUnitId(), step.actionName(),
+                  step.targetNumber(), step.die1(), step.die2(), step.hit(), step.targetUnitId(),
+                  step.hitLocations(), step.damageSummary(), reconstructed));
         }
     }
 
     private static final class DamageAccumulator {
+        private final int location;
+        private final boolean rear;
         private int armorDamage;
         private int internalDamage;
         private boolean critical;
+        private boolean destroyed;
+        private int armorAfter = -1;
+        private int internalAfter = -1;
+
+        private DamageAccumulator(int location, boolean rear) {
+            this.location = location;
+            this.rear = rear;
+        }
     }
 
     private static final class TargetDamageState {

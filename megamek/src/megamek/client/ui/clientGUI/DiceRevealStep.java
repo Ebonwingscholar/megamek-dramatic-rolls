@@ -23,6 +23,7 @@ import java.util.List;
  * Client-side presentation data for one revealed attack roll.
  */
 public record DiceRevealStep(String attackerName,
+                             int attackerUnitId,
                              String actionName,
                              int targetNumber,
                              int die1,
@@ -43,6 +44,7 @@ public record DiceRevealStep(String attackerName,
                                        int armorDamage,
                                        int internalDamage,
                                        boolean critical,
+                                       boolean destroyed,
                                        int armorBefore,
                                        int armorAfter,
                                        int internalBefore,

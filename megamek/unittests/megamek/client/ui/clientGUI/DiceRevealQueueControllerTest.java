@@ -88,6 +88,61 @@ class DiceRevealQueueControllerTest {
         assertEquals(7, secondAttackTorso.internalAfter());
     }
 
+    @Test
+    void preservesClusterDamageOrderAndUsesReportedArmorRemaining() {
+        Entity target = mock(Entity.class);
+        when(target.getId()).thenReturn(2);
+        when(target.locations()).thenReturn(2);
+        when(target.getLocationName(0)).thenReturn("Center Torso");
+        when(target.getLocationName(1)).thenReturn("Right Arm");
+        when(target.getLocationAbbr(0)).thenReturn("CT");
+        when(target.getLocationAbbr(1)).thenReturn("RA");
+        when(target.hasRearArmor(0)).thenReturn(false);
+        when(target.hasRearArmor(1)).thenReturn(false);
+        when(target.getArmor(0)).thenReturn(13);
+        when(target.getArmor(1)).thenReturn(5);
+        when(target.getInternal(0)).thenReturn(10);
+        when(target.getInternal(1)).thenReturn(10);
+        when(target.getOArmor(0)).thenReturn(18);
+        when(target.getOArmor(1)).thenReturn(12);
+        when(target.getOInternal(0)).thenReturn(10);
+        when(target.getOInternal(1)).thenReturn(10);
+
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "LRM 20", 2);
+
+        reports.add(damageReport(6065, 5, "RA"));
+        reports.add(armorRemainingReport(7));
+        reports.add(damageReport(6065, 5, "CT"));
+        reports.add(armorRemainingReport(13));
+        reports.add(new Report(6180));
+        reports.add(damageReport(6065, 2, "RA"));
+        reports.add(armorRemainingReport(5));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+        assertEquals(1, steps.size());
+        List<DiceRevealStep.DamageLocationChange> changes = steps.getFirst().damageChanges();
+        assertEquals(3, changes.size());
+        assertEquals(List.of("Right Arm", "Center Torso", "Right Arm"),
+              changes.stream().map(DiceRevealStep.DamageLocationChange::locationName).toList());
+
+        DiceRevealStep.DamageLocationChange firstCluster = changes.get(0);
+        assertEquals(5, firstCluster.armorDamage());
+        assertEquals(12, firstCluster.armorBefore());
+        assertEquals(7, firstCluster.armorAfter());
+        DiceRevealStep.DamageLocationChange secondCluster = changes.get(1);
+        assertEquals(5, secondCluster.armorDamage());
+        assertEquals(18, secondCluster.armorBefore());
+        assertEquals(13, secondCluster.armorAfter());
+        assertTrue(secondCluster.critical());
+        DiceRevealStep.DamageLocationChange thirdCluster = changes.get(2);
+        assertEquals(2, thirdCluster.armorDamage());
+        assertEquals(7, thirdCluster.armorBefore());
+        assertEquals(5, thirdCluster.armorAfter());
+    }
+
     private static void addWeaponAttack(List<Report> reports, String weapon, int targetId) {
         Report attack = new Report(3115);
         attack.add(weapon, false);
@@ -111,5 +166,9 @@ class DiceRevealQueueControllerTest {
         report.add(damage, false);
         report.add(location, false);
         return report;
+    }
+
+    private static Report armorRemainingReport(int remaining) {
+        return new Report(6085).add(remaining);
     }
 }

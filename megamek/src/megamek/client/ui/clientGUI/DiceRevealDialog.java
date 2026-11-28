@@ -27,6 +27,7 @@ import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Image;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.RenderingHints;
@@ -47,11 +48,14 @@ import javax.sound.sampled.FloatControl;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.BorderFactory;
+import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.RootPaneContainer;
 import javax.swing.SwingConstants;
@@ -60,6 +64,7 @@ import javax.swing.Timer;
 
 import megamek.client.ui.Messages;
 import megamek.client.ui.dialogs.unitDisplay.ArmorPanel;
+import megamek.client.ui.tileset.TilesetManager;
 import megamek.common.game.Game;
 import megamek.common.units.Entity;
 import megamek.common.units.Mek;
@@ -75,15 +80,17 @@ public final class DiceRevealDialog extends JDialog {
     private static final String IMAGE_PATH = "/megamek/client/images/dice/die_%d.png";
     private static final String SOUND_PATH = "/megamek/client/sounds/dice/dice-roll.wav";
 
+    private final ClientGUI clientGUI;
     private final Game game;
     private final Runnable advance;
     private final Runnable skipAll;
     private final DieView firstDie = new DieView();
     private final DieView secondDie = new DieView();
-    private final JLabel attackerLabel = new JLabel();
-    private final JLabel actionLabel = new JLabel();
+    private final UnitImageCard attackerCard = new UnitImageCard();
+    private final UnitImageCard targetCard = new UnitImageCard();
     private final JLabel targetLabel = new JLabel();
     private final JLabel outcomeLabel = new JLabel(" ");
+    private final JTextArea damageSummaryArea = new JTextArea();
     private final JLabel instructionLabel = new JLabel(
           Messages.getString("DiceRevealDialog.revealRoll"), SwingConstants.CENTER);
     private final HitDiagramPanel hitDiagram;
@@ -92,6 +99,7 @@ public final class DiceRevealDialog extends JDialog {
     private long animationStart;
     private int finalDie1;
     private int finalDie2;
+    private DiceRevealStep currentStep;
     private boolean landed;
     private Clip clip;
     private final KeyEventDispatcher keyEventDispatcher = this::dispatchKeyEvent;
@@ -104,8 +112,9 @@ public final class DiceRevealDialog extends JDialog {
     private Action previousOwnerEnterAction;
     private Action previousOwnerEscapeAction;
 
-    public DiceRevealDialog(Window owner, Game game, Runnable advance, Runnable skipAll) {
-        super(owner, Messages.getString("DiceRevealDialog.title"), ModalityType.MODELESS);
+    public DiceRevealDialog(ClientGUI clientGUI, Game game, Runnable advance, Runnable skipAll) {
+        super(clientGUI.getFrame(), Messages.getString("DiceRevealDialog.title"), ModalityType.MODELESS);
+        this.clientGUI = clientGUI;
         this.game = game;
         this.advance = advance;
         this.skipAll = skipAll;
@@ -126,16 +135,15 @@ public final class DiceRevealDialog extends JDialog {
         setContentPane(createContent());
         getRootPane().setDefaultButton(nextButton);
         installKeyBindings();
-        setMinimumSize(new Dimension(760, 480));
-        setPreferredSize(new Dimension(760, 480));
+        setMinimumSize(new Dimension(980, 600));
+        setPreferredSize(new Dimension(1040, 650));
         pack();
-        setLocationRelativeTo(owner);
+        setLocationRelativeTo(clientGUI.getFrame());
     }
 
     public void showStep(DiceRevealStep step) {
         stopAnimation();
-        attackerLabel.setText(Messages.getString("DiceRevealDialog.attacker", step.attackerName()));
-        actionLabel.setText(Messages.getString("DiceRevealDialog.action", step.actionName()));
+        currentStep = step;
         targetLabel.setText(Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()));
         outcomeLabel.setText(" ");
         instructionLabel.setText(Messages.getString("DiceRevealDialog.revealRoll"));
@@ -145,8 +153,15 @@ public final class DiceRevealDialog extends JDialog {
         firstDie.setFace(randomFace(0));
         secondDie.setFace(randomFace(firstDie.face()));
 
+        Entity attacker = game.getEntity(step.attackerUnitId());
         Entity target = game.getEntity(step.targetUnitId());
-        hitDiagram.displayTarget(step, target, step.hit() ? step.hitLocations() : java.util.List.of());
+        TilesetManager tilesetManager = clientGUI.getTilesetManager();
+        attackerCard.setUnit(step.attackerName(), step.actionName(),
+              imageFor(tilesetManager, attacker));
+        targetCard.setUnit(target == null ? "" : target.getShortName(),
+              "", imageFor(tilesetManager, target));
+        updateDamageSummary(step);
+        hitDiagram.displayTarget(target, step.hit() ? step.hitLocations() : java.util.List.of());
         playRollSound();
         animationStart = System.nanoTime();
         animationTimer.start();
@@ -156,27 +171,40 @@ public final class DiceRevealDialog extends JDialog {
     private JPanel createContent() {
         JPanel content = new JPanel(new BorderLayout(12, 12));
         content.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        JPanel rollPanel = new JPanel(new BorderLayout(6, 8));
-        JPanel info = new JPanel(new GridLayout(0, 1, 2, 2));
-        info.add(attackerLabel);
-        info.add(actionLabel);
-        info.add(targetLabel);
-        rollPanel.add(info, BorderLayout.NORTH);
-
+        JPanel rollPanel = new JPanel(new BorderLayout(8, 12));
+        JPanel unitDiceRow = new JPanel(new GridLayout(1, 3, 10, 0));
+        unitDiceRow.add(attackerCard);
         JPanel dice = new JPanel();
         dice.add(firstDie);
         dice.add(secondDie);
-        rollPanel.add(dice, BorderLayout.CENTER);
+        unitDiceRow.add(dice);
+        unitDiceRow.add(targetCard);
+        rollPanel.add(unitDiceRow, BorderLayout.NORTH);
 
-        JPanel result = new JPanel(new GridLayout(0, 1, 4, 4));
-        outcomeLabel.setFont(outcomeLabel.getFont().deriveFont(Font.BOLD, 18f));
+        JPanel result = new JPanel(new BorderLayout(4, 8));
+        JPanel headline = new JPanel(new GridLayout(0, 1, 2, 2));
+        targetLabel.setFont(targetLabel.getFont().deriveFont(Font.BOLD, 22f));
+        targetLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        outcomeLabel.setFont(outcomeLabel.getFont().deriveFont(Font.BOLD, 24f));
         outcomeLabel.setHorizontalAlignment(SwingConstants.CENTER);
-        result.add(outcomeLabel);
-        result.add(instructionLabel);
-        rollPanel.add(result, BorderLayout.SOUTH);
+        headline.add(targetLabel);
+        headline.add(outcomeLabel);
+        result.add(headline, BorderLayout.NORTH);
+        damageSummaryArea.setEditable(false);
+        damageSummaryArea.setLineWrap(true);
+        damageSummaryArea.setWrapStyleWord(true);
+        damageSummaryArea.setFont(damageSummaryArea.getFont().deriveFont(14f));
+        damageSummaryArea.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        JScrollPane damageScroll = new JScrollPane(damageSummaryArea);
+        damageScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+        damageScroll.setPreferredSize(new Dimension(450, 220));
+        result.add(damageScroll, BorderLayout.CENTER);
+        result.add(instructionLabel, BorderLayout.SOUTH);
+        rollPanel.add(result, BorderLayout.CENTER);
 
         hitDiagram.setBorder(BorderFactory.createTitledBorder(Messages.getString("DiceRevealDialog.targetDamage")));
-        content.setPreferredSize(new Dimension(760, 480));
+        hitDiagram.setPreferredSize(new Dimension(300, 540));
+        content.setPreferredSize(new Dimension(1040, 650));
         content.add(rollPanel, BorderLayout.CENTER);
         content.add(hitDiagram, BorderLayout.EAST);
 
@@ -189,6 +217,56 @@ public final class DiceRevealDialog extends JDialog {
         controls.add(skipButton);
         content.add(controls, BorderLayout.SOUTH);
         return content;
+    }
+
+    private static Image imageFor(TilesetManager tilesetManager, Entity entity) {
+        return (tilesetManager == null || entity == null) ? null : tilesetManager.iconFor(entity);
+    }
+
+    private void updateDamageSummary(DiceRevealStep step) {
+        if (!step.hit()) {
+            damageSummaryArea.setText("");
+            return;
+        }
+        if (step.damageChanges().isEmpty()) {
+            damageSummaryArea.setText(step.damageSummary().isBlank()
+                  ? Messages.getString("DiceRevealDialog.noLocationDetails") : "• " + step.damageSummary());
+            return;
+        }
+        StringBuilder summary = new StringBuilder();
+        for (DiceRevealStep.DamageLocationChange change : step.damageChanges()) {
+            if (!summary.isEmpty()) {
+                summary.append('\n');
+            }
+            summary.append("• ").append(change.locationName());
+            if (change.rear()) {
+                summary.append(" (rear)");
+            }
+            summary.append(": ");
+            if (change.armorDamage() > 0) {
+                summary.append('-').append(change.armorDamage()).append(' ')
+                      .append(Messages.getString("DiceRevealDialog.armor"))
+                      .append(" (").append(change.armorBefore()).append(" → ")
+                      .append(change.armorAfter()).append(')');
+            }
+            if (change.internalDamage() > 0) {
+                if (change.armorDamage() > 0) {
+                    summary.append(", ");
+                }
+                summary.append('-').append(change.internalDamage()).append(' ')
+                      .append(Messages.getString("DiceRevealDialog.internal"))
+                      .append(" (").append(change.internalBefore()).append(" → ")
+                      .append(change.internalAfter()).append(')');
+            }
+            if (change.critical()) {
+                summary.append(" [").append(Messages.getString("DiceRevealDialog.critical")).append(']');
+            }
+            if (change.destroyed()) {
+                summary.append(" [").append(Messages.getString("DiceRevealDialog.destroyed")).append(']');
+            }
+        }
+        damageSummaryArea.setText(summary.toString());
+        damageSummaryArea.setCaretPosition(0);
     }
 
     private void installKeyBindings() {
@@ -326,13 +404,12 @@ public final class DiceRevealDialog extends JDialog {
         animationTimer.stop();
         firstDie.setFace(finalDie1);
         secondDie.setFace(finalDie2);
-        DiceRevealStep step = hitDiagram.currentStep();
         landed = true;
         instructionLabel.setText(Messages.getString("DiceRevealDialog.nextRoll"));
-        if (step != null) {
-            String outcome = Messages.getString(step.hit() ? "DiceRevealDialog.hit" : "DiceRevealDialog.miss");
+        if (currentStep != null) {
+            String outcome = Messages.getString(currentStep.hit() ? "DiceRevealDialog.hit" : "DiceRevealDialog.miss");
             outcomeLabel.setText(outcome);
-            outcomeLabel.setForeground(step.hit() ? new Color(0x247A38) : new Color(0xA52A2A));
+            outcomeLabel.setForeground(currentStep.hit() ? new Color(0x247A38) : new Color(0xA52A2A));
             hitDiagram.revealLocations();
         }
     }
@@ -398,6 +475,46 @@ public final class DiceRevealDialog extends JDialog {
         super.setVisible(visible);
         if (visible) {
             SwingUtilities.invokeLater(nextButton::requestFocusInWindow);
+        }
+    }
+
+    private static final class UnitImageCard extends JPanel {
+        private final JLabel imageLabel = new JLabel("", SwingConstants.CENTER);
+        private final JLabel fallbackLabel = new JLabel("", SwingConstants.CENTER);
+        private final JPanel visual = new JPanel(new java.awt.CardLayout());
+        private final JLabel nameLabel = new JLabel("", SwingConstants.CENTER);
+        private final JLabel subtitleLabel = new JLabel("", SwingConstants.CENTER);
+
+        private UnitImageCard() {
+            super(new BorderLayout(4, 4));
+            setPreferredSize(new Dimension(180, 160));
+            imageLabel.setPreferredSize(new Dimension(130, 100));
+            fallbackLabel.setOpaque(true);
+            fallbackLabel.setBorder(BorderFactory.createCompoundBorder(
+                  BorderFactory.createLineBorder(new Color(0x9AA3AD)),
+                  BorderFactory.createEmptyBorder(10, 12, 10, 12)));
+            visual.add(imageLabel, "image");
+            visual.add(fallbackLabel, "fallback");
+            add(visual, BorderLayout.CENTER);
+
+            JPanel captions = new JPanel(new GridLayout(0, 1, 0, 2));
+            nameLabel.setFont(nameLabel.getFont().deriveFont(Font.BOLD));
+            captions.add(nameLabel);
+            captions.add(subtitleLabel);
+            add(captions, BorderLayout.SOUTH);
+        }
+
+        private void setUnit(String name, String subtitle, Image image) {
+            fallbackLabel.setText(name);
+            nameLabel.setText(image == null ? "" : name);
+            subtitleLabel.setText(subtitle);
+            if (image == null) {
+                ((java.awt.CardLayout) visual.getLayout()).show(visual, "fallback");
+            } else {
+                Image scaled = image.getScaledInstance(120, 100, Image.SCALE_SMOOTH);
+                imageLabel.setIcon(new ImageIcon(scaled));
+                ((java.awt.CardLayout) visual.getLayout()).show(visual, "image");
+            }
         }
     }
 
@@ -484,16 +601,12 @@ public final class DiceRevealDialog extends JDialog {
               Mek.LOC_RIGHT_LEG, new int[] { 87, 108 });
 
         private final ArmorPanel armorPanel;
-        private final JLabel damageBadge = new JLabel(" ", SwingConstants.CENTER);
         private Entity target;
         private java.util.List<String> pendingHitLocations = java.util.List.of();
         private java.util.List<String> hitLocations = java.util.List.of();
-        private DiceRevealStep step;
 
         private HitDiagramPanel(Game game) {
             super(new BorderLayout());
-            damageBadge.setOpaque(true);
-            damageBadge.setBorder(BorderFactory.createEmptyBorder(5, 6, 5, 6));
             armorPanel = new ArmorPanel(game, null) {
                 @Override
                 public void paintComponent(Graphics graphics) {
@@ -504,16 +617,13 @@ public final class DiceRevealDialog extends JDialog {
             armorPanel.setFitToWindow(true);
             setMinimumSize(new Dimension(250, 300));
             setPreferredSize(new Dimension(270, 360));
-            add(damageBadge, BorderLayout.NORTH);
             add(armorPanel, BorderLayout.CENTER);
         }
 
-        private void displayTarget(DiceRevealStep step, Entity target, java.util.List<String> locations) {
-            this.step = step;
+        private void displayTarget(Entity target, java.util.List<String> locations) {
             this.target = target;
             pendingHitLocations = java.util.List.copyOf(locations);
             hitLocations = java.util.List.of();
-            damageBadge.setText(formatDamageBadge(step));
             if (target != null && armorPanel.isDisplayable()) {
                 armorPanel.displayMek(target);
             }
@@ -523,47 +633,6 @@ public final class DiceRevealDialog extends JDialog {
         private void revealLocations() {
             hitLocations = pendingHitLocations;
             armorPanel.repaint();
-        }
-
-        private DiceRevealStep currentStep() {
-            return step;
-        }
-
-        private String formatDamageBadge(DiceRevealStep currentStep) {
-            if (!currentStep.hit()) {
-                return " ";
-            }
-            if (currentStep.damageChanges().isEmpty()) {
-                String summary = currentStep.damageSummary().isBlank()
-                      ? Messages.getString("DiceRevealDialog.noLocationDetails") : currentStep.damageSummary();
-                return "<html><b>" + Messages.getString("DiceRevealDialog.locationsHit")
-                      + "</b><br>" + summary + "</html>";
-            }
-            StringBuilder badge = new StringBuilder("<html><b>")
-                  .append(Messages.getString("DiceRevealDialog.locationsDamage")).append("</b><br>");
-            for (DiceRevealStep.DamageLocationChange change : currentStep.damageChanges()) {
-                badge.append(change.locationName());
-                if (change.rear()) {
-                    badge.append(" (rear)");
-                }
-                badge.append(": -").append(change.armorDamage()).append(" armor, -")
-                      .append(change.internalDamage()).append(" internal; ")
-                      .append(Messages.getString("DiceRevealDialog.armor")).append(" ")
-                      .append(Messages.getString("DiceRevealDialog.before")).append(" ")
-                      .append(change.armorBefore()).append(" -> ")
-                      .append(Messages.getString("DiceRevealDialog.after")).append(" ").append(change.armorAfter())
-                      .append(", ")
-                      .append(Messages.getString("DiceRevealDialog.internal")).append(" ")
-                      .append(Messages.getString("DiceRevealDialog.before")).append(" ")
-                      .append(change.internalBefore()).append(" -> ")
-                      .append(Messages.getString("DiceRevealDialog.after")).append(" ")
-                      .append(change.internalAfter());
-                if (change.critical()) {
-                    badge.append(" (critical)");
-                }
-                badge.append("<br>");
-            }
-            return badge.append("</html>").toString();
         }
 
         private void paintHitMarkers(Graphics graphics) {
