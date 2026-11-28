@@ -20,14 +20,18 @@ package megamek.client.ui.clientGUI;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
 import java.awt.RenderingHints;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
@@ -38,6 +42,7 @@ import javax.imageio.ImageIO;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
+import javax.sound.sampled.FloatControl;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.BorderFactory;
@@ -49,6 +54,7 @@ import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.RootPaneContainer;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 
 import megamek.client.ui.Messages;
@@ -56,13 +62,15 @@ import megamek.client.ui.dialogs.unitDisplay.ArmorPanel;
 import megamek.common.game.Game;
 import megamek.common.units.Entity;
 import megamek.common.units.Mek;
+import megamek.logging.MMLogger;
 
 /**
  * Non-modal presentation of one client-side combat roll.
  */
 public final class DiceRevealDialog extends JDialog {
-    private static final int ANIMATION_MILLIS = 1_000;
-    private static final int TIMER_MILLIS = 70;
+    private static final MMLogger logger = MMLogger.create(DiceRevealDialog.class);
+    private static final int ANIMATION_MILLIS = 500;
+    private static final int TIMER_MILLIS = 50;
     private static final String IMAGE_PATH = "/megamek/client/images/dice/die_%d.png";
     private static final String SOUND_PATH = "/megamek/client/sounds/dice/dice-roll.wav";
 
@@ -83,6 +91,8 @@ public final class DiceRevealDialog extends JDialog {
     private int finalDie2;
     private boolean landed;
     private Clip clip;
+    private final KeyEventDispatcher keyEventDispatcher = this::dispatchKeyEvent;
+    private boolean keyDispatcherInstalled;
     private javax.swing.JRootPane ownerRootPane;
     private Object previousOwnerSpaceBinding;
     private Object previousOwnerEscapeBinding;
@@ -102,11 +112,17 @@ public final class DiceRevealDialog extends JDialog {
             public void windowClosing(WindowEvent event) {
                 skipAll.run();
             }
+
+            @Override
+            public void windowClosed(WindowEvent event) {
+                removeKeyEventDispatcher();
+            }
         });
         setContentPane(createContent());
         installKeyBindings();
+        setMinimumSize(new Dimension(760, 480));
+        setPreferredSize(new Dimension(760, 480));
         pack();
-        setMinimumSize(new Dimension(560, 390));
         setLocationRelativeTo(owner);
     }
 
@@ -153,6 +169,7 @@ public final class DiceRevealDialog extends JDialog {
         rollPanel.add(result, BorderLayout.SOUTH);
 
         hitDiagram.setBorder(BorderFactory.createTitledBorder(Messages.getString("DiceRevealDialog.targetDamage")));
+        content.setPreferredSize(new Dimension(760, 480));
         content.add(rollPanel, BorderLayout.CENTER);
         content.add(hitDiagram, BorderLayout.EAST);
 
@@ -192,6 +209,47 @@ public final class DiceRevealDialog extends JDialog {
             previousOwnerEscapeAction = ownerRootPane.getActionMap().get("diceRevealSkip");
             bindKey(ownerRootPane, "SPACE", "diceRevealSpace", spaceAction);
             bindKey(ownerRootPane, "ESCAPE", "diceRevealSkip", skipAction);
+        }
+    }
+
+    private boolean dispatchKeyEvent(KeyEvent keyEvent) {
+        if (keyEvent.getID() != KeyEvent.KEY_PRESSED || !isVisible()) {
+            return false;
+        }
+        if ((keyEvent.getKeyCode() != KeyEvent.VK_SPACE) && (keyEvent.getKeyCode() != KeyEvent.VK_ESCAPE)) {
+            return false;
+        }
+        if (!(keyEvent.getSource() instanceof Component source)) {
+            return false;
+        }
+        Window focusedWindow = SwingUtilities.getWindowAncestor(source);
+        if ((focusedWindow != this) && (focusedWindow != getOwner())) {
+            return false;
+        }
+        if (keyEvent.getKeyCode() == KeyEvent.VK_SPACE) {
+            if (landed) {
+                advance.run();
+            } else {
+                landRoll();
+            }
+        } else {
+            skipAll.run();
+        }
+        keyEvent.consume();
+        return true;
+    }
+
+    private void addKeyEventDispatcher() {
+        if (!keyDispatcherInstalled) {
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keyEventDispatcher);
+            keyDispatcherInstalled = true;
+        }
+    }
+
+    private void removeKeyEventDispatcher() {
+        if (keyDispatcherInstalled) {
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyEventDispatcher);
+            keyDispatcherInstalled = false;
         }
     }
 
@@ -246,7 +304,7 @@ public final class DiceRevealDialog extends JDialog {
         if (landed) {
             return;
         }
-        stopAnimation();
+        animationTimer.stop();
         firstDie.setFace(finalDie1);
         secondDie.setFace(finalDie2);
         DiceRevealStep step = hitDiagram.currentStep();
@@ -254,9 +312,7 @@ public final class DiceRevealDialog extends JDialog {
         instructionLabel.setText(Messages.getString("DiceRevealDialog.nextRoll"));
         if (step != null) {
             String outcome = Messages.getString(step.hit() ? "DiceRevealDialog.hit" : "DiceRevealDialog.miss");
-            String summary = step.damageSummary().isBlank()
-                  ? Messages.getString("DiceRevealDialog.noLocationDetails") : step.damageSummary();
-            outcomeLabel.setText(outcome + " — " + summary);
+            outcomeLabel.setText(outcome);
             outcomeLabel.setForeground(step.hit() ? new Color(0x247A38) : new Color(0xA52A2A));
             hitDiagram.revealLocations();
         }
@@ -274,15 +330,26 @@ public final class DiceRevealDialog extends JDialog {
     private void playRollSound() {
         try (var stream = DiceRevealDialog.class.getResourceAsStream(SOUND_PATH)) {
             if (stream == null) {
+                logger.error("Dice Reveal sound resource is missing: {}", SOUND_PATH);
+                return;
+            }
+            int masterVolume = GUIPreferences.getInstance().getMasterVolume();
+            if (masterVolume <= 0) {
                 return;
             }
             clip = AudioSystem.getClip();
             try (AudioInputStream audioStream = AudioSystem.getAudioInputStream(stream)) {
                 clip.open(audioStream);
             }
+            if (clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
+                FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
+                float volume = Math.min(1.0f, masterVolume / 100.0f);
+                float decibels = (float) (20.0 * Math.log10(volume));
+                gain.setValue(Math.max(gain.getMinimum(), Math.min(gain.getMaximum(), decibels)));
+            }
             clip.start();
-        } catch (Exception ignored) {
-            // Sound is optional; the visual roll must work on systems without an audio device.
+        } catch (Exception exception) {
+            logger.error(exception, "Unable to play the Dice Reveal roll sound");
         }
     }
 
@@ -297,8 +364,19 @@ public final class DiceRevealDialog extends JDialog {
     @Override
     public void dispose() {
         stopAnimation();
+        removeKeyEventDispatcher();
         restoreOwnerKeyBindings();
         super.dispose();
+    }
+
+    @Override
+    public void setVisible(boolean visible) {
+        if (visible) {
+            addKeyEventDispatcher();
+        } else {
+            removeKeyEventDispatcher();
+        }
+        super.setVisible(visible);
     }
 
     private static final class DieView extends JPanel {
@@ -384,6 +462,7 @@ public final class DiceRevealDialog extends JDialog {
               Mek.LOC_RIGHT_LEG, new int[] { 87, 108 });
 
         private final ArmorPanel armorPanel;
+        private final JLabel damageBadge = new JLabel(" ", SwingConstants.CENTER);
         private Entity target;
         private java.util.List<String> pendingHitLocations = java.util.List.of();
         private java.util.List<String> hitLocations = java.util.List.of();
@@ -391,6 +470,8 @@ public final class DiceRevealDialog extends JDialog {
 
         private HitDiagramPanel(Game game) {
             super(new BorderLayout());
+            damageBadge.setOpaque(true);
+            damageBadge.setBorder(BorderFactory.createEmptyBorder(5, 6, 5, 6));
             armorPanel = new ArmorPanel(game, null) {
                 @Override
                 public void paintComponent(Graphics graphics) {
@@ -399,7 +480,9 @@ public final class DiceRevealDialog extends JDialog {
                 }
             };
             armorPanel.setFitToWindow(true);
-            armorPanel.setPreferredSize(new Dimension(250, 300));
+            setMinimumSize(new Dimension(250, 300));
+            setPreferredSize(new Dimension(270, 360));
+            add(damageBadge, BorderLayout.NORTH);
             add(armorPanel, BorderLayout.CENTER);
         }
 
@@ -408,6 +491,7 @@ public final class DiceRevealDialog extends JDialog {
             this.target = target;
             pendingHitLocations = java.util.List.copyOf(locations);
             hitLocations = java.util.List.of();
+            damageBadge.setText(formatDamageBadge(step));
             if (target != null && armorPanel.isDisplayable()) {
                 armorPanel.displayMek(target);
             }
@@ -421,6 +505,43 @@ public final class DiceRevealDialog extends JDialog {
 
         private DiceRevealStep currentStep() {
             return step;
+        }
+
+        private String formatDamageBadge(DiceRevealStep currentStep) {
+            if (!currentStep.hit()) {
+                return " ";
+            }
+            if (currentStep.damageChanges().isEmpty()) {
+                String summary = currentStep.damageSummary().isBlank()
+                      ? Messages.getString("DiceRevealDialog.noLocationDetails") : currentStep.damageSummary();
+                return "<html><b>" + Messages.getString("DiceRevealDialog.locationsHit")
+                      + "</b><br>" + summary + "</html>";
+            }
+            StringBuilder badge = new StringBuilder("<html><b>")
+                  .append(Messages.getString("DiceRevealDialog.locationsDamage")).append("</b><br>");
+            for (DiceRevealStep.DamageLocationChange change : currentStep.damageChanges()) {
+                badge.append(change.locationName());
+                if (change.rear()) {
+                    badge.append(" (rear)");
+                }
+                badge.append(": -").append(change.armorDamage()).append(" armor, -")
+                      .append(change.internalDamage()).append(" internal; ")
+                      .append(Messages.getString("DiceRevealDialog.armor")).append(" ")
+                      .append(Messages.getString("DiceRevealDialog.before")).append(" ")
+                      .append(change.armorBefore()).append(" -> ")
+                      .append(Messages.getString("DiceRevealDialog.after")).append(" ").append(change.armorAfter())
+                      .append(", ")
+                      .append(Messages.getString("DiceRevealDialog.internal")).append(" ")
+                      .append(Messages.getString("DiceRevealDialog.before")).append(" ")
+                      .append(change.internalBefore()).append(" -> ")
+                      .append(Messages.getString("DiceRevealDialog.after")).append(" ")
+                      .append(change.internalAfter());
+                if (change.critical()) {
+                    badge.append(" (critical)");
+                }
+                badge.append("<br>");
+            }
+            return badge.append("</html>").toString();
         }
 
         private void paintHitMarkers(Graphics graphics) {

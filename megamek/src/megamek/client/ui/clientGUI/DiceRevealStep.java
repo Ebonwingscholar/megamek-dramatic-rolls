@@ -30,8 +30,22 @@ public record DiceRevealStep(String attackerName,
                              boolean hit,
                              int targetUnitId,
                              List<String> hitLocations,
-                             String damageSummary) {
+                             String damageSummary,
+                             List<DamageLocationChange> damageChanges) {
     public DiceRevealStep {
         hitLocations = List.copyOf(hitLocations);
+        damageChanges = List.copyOf(damageChanges);
+    }
+
+    public record DamageLocationChange(int location,
+                                       String locationName,
+                                       boolean rear,
+                                       int armorDamage,
+                                       int internalDamage,
+                                       boolean critical,
+                                       int armorBefore,
+                                       int armorAfter,
+                                       int internalBefore,
+                                       int internalAfter) {
     }
 }
