@@ -40,15 +40,18 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.HashMap;
 import java.util.Map;
 import javax.imageio.ImageIO;
+import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
-import javax.sound.sampled.FloatControl;
+import javax.sound.sampled.DataLine;
+import javax.sound.sampled.UnsupportedAudioFileException;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
 import javax.swing.BorderFactory;
@@ -429,37 +432,78 @@ public final class DiceRevealDialog extends JDialog {
 
     private void stopAnimation() {
         animationTimer.stop();
+        closeClip();
+    }
+
+    private void closeClip() {
         if (clip != null) {
-            clip.stop();
-            clip.close();
+            Clip previousClip = clip;
             clip = null;
+            if (previousClip.isRunning()) {
+                previousClip.stop();
+            }
+            previousClip.close();
         }
     }
 
     private void playRollSound() {
-        try (var stream = DiceRevealDialog.class.getResourceAsStream(SOUND_PATH)) {
-            if (stream == null) {
-                logger.error("Dice Reveal sound resource is missing: {}", SOUND_PATH);
-                return;
-            }
-            int masterVolume = GUIPreferences.getInstance().getMasterVolume();
-            if (masterVolume <= 0) {
-                return;
-            }
-            clip = AudioSystem.getClip();
-            try (AudioInputStream audioStream = AudioSystem.getAudioInputStream(stream)) {
-                clip.open(audioStream);
-            }
-            if (clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
-                FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
-                float volume = Math.min(1.0f, masterVolume / 100.0f);
-                float decibels = (float) (20.0 * Math.log10(volume));
-                gain.setValue(Math.max(gain.getMinimum(), Math.min(gain.getMaximum(), decibels)));
-            }
-            clip.start();
-        } catch (Exception exception) {
-            logger.error(exception, "Unable to play the Dice Reveal roll sound");
+        closeClip();
+        int masterVolume = GUIPreferences.getInstance().getMasterVolume();
+        if (masterVolume == 0) {
+            return;
         }
+
+        try {
+            byte[] soundBytes;
+            try (InputStream stream = DiceRevealDialog.class.getResourceAsStream(SOUND_PATH)) {
+                if (stream == null) {
+                    logger.error("Dice Reveal sound resource is missing: {}", SOUND_PATH);
+                    return;
+                }
+                soundBytes = stream.readAllBytes();
+            }
+            logger.info("Initialized Dice Reveal sound resource {} ({} bytes)", SOUND_PATH, soundBytes.length);
+
+            try (AudioInputStream audioStream = AudioSystem.getAudioInputStream(
+                  new ByteArrayInputStream(soundBytes))) {
+                AudioFormat format = audioStream.getFormat();
+                if (!AudioFormat.Encoding.PCM_SIGNED.equals(format.getEncoding())
+                      || format.getSampleSizeInBits() != 16
+                      || format.getSampleRate() != 44_100
+                      || (format.getChannels() != 1 && format.getChannels() != 2)
+                      || format.isBigEndian()) {
+                    throw new UnsupportedAudioFileException(
+                          "Dice Reveal sound must be little-endian 16-bit PCM at 44.1 kHz");
+                }
+                byte[] pcmBytes = scalePcm16(audioStream.readAllBytes(), masterVolume);
+                Clip newClip = (Clip) AudioSystem.getLine(new DataLine.Info(Clip.class, format));
+                try (AudioInputStream playbackStream = new AudioInputStream(
+                      new ByteArrayInputStream(pcmBytes), format, pcmBytes.length / format.getFrameSize())) {
+                    newClip.open(playbackStream);
+                } catch (Exception exception) {
+                    newClip.close();
+                    throw exception;
+                }
+                clip = newClip;
+                clip.start();
+                logger.info("Playing Dice Reveal sound at Master Volume {}%", masterVolume);
+            }
+        } catch (Exception exception) {
+            logger.warn(exception, "Unable to play the Dice Reveal roll sound");
+        }
+    }
+
+    private static byte[] scalePcm16(byte[] pcmBytes, int masterVolume) {
+        byte[] scaled = pcmBytes.clone();
+        double volume = Math.max(1, Math.min(100, masterVolume)) / 100.0;
+        for (int i = 0; i + 1 < scaled.length; i += 2) {
+            short sample = (short) ((scaled[i + 1] << 8) | (scaled[i] & 0xFF));
+            int adjusted = (int) Math.round(sample * volume);
+            adjusted = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, adjusted));
+            scaled[i] = (byte) adjusted;
+            scaled[i + 1] = (byte) (adjusted >>> 8);
+        }
+        return scaled;
     }
 
     private static int randomFace(int differentFrom) {
