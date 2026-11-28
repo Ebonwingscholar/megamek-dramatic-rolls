@@ -29,13 +29,31 @@ public record DiceRevealStep(String attackerName,
                              int die1,
                              int die2,
                              boolean hit,
+                             String targetName,
+                             String clusterSummary,
                              int targetUnitId,
                              List<String> hitLocations,
                              String damageSummary,
-                             List<DamageLocationChange> damageChanges) {
+                             List<DamageLocationChange> damageChanges,
+                             List<LocationState> beforeAttack,
+                             List<LocationState> afterAttack) {
     public DiceRevealStep {
         hitLocations = List.copyOf(hitLocations);
         damageChanges = List.copyOf(damageChanges);
+        beforeAttack = List.copyOf(beforeAttack);
+        afterAttack = List.copyOf(afterAttack);
+        clusterSummary = clusterSummary == null ? "" : clusterSummary;
+    }
+
+    public String combatHeadline() {
+        return attackerName + (hit ? " hits " : " misses ") + targetName + " with a " + actionName;
+    }
+
+    public String clusterResultLine() {
+        return clusterSummary.isBlank() ? "" : "Cluster result: " + clusterSummary;
+    }
+
+    public record LocationState(int location, int armor, int rearArmor, int internal) {
     }
 
     public record DamageLocationChange(int location,

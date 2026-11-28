@@ -143,6 +143,54 @@ class DiceRevealQueueControllerTest {
         assertEquals(5, thirdCluster.armorAfter());
     }
 
+    @Test
+    void includesCombatHeadlineClusterResultAndSequentialDamageSnapshots() {
+        Entity attacker = mock(Entity.class);
+        when(attacker.getId()).thenReturn(1);
+        when(attacker.getDisplayName()).thenReturn("Archer ARC-2W");
+        Entity target = mock(Entity.class);
+        when(target.getId()).thenReturn(2);
+        when(target.getDisplayName()).thenReturn("Centurion CN9-K #2");
+        when(target.getShortName()).thenReturn("Centurion CN9-K #2");
+        when(target.locations()).thenReturn(1);
+        when(target.getLocationName(0)).thenReturn("Right Arm");
+        when(target.getLocationAbbr(0)).thenReturn("RA");
+        when(target.hasRearArmor(0)).thenReturn(false);
+        when(target.getArmor(0)).thenReturn(5);
+        when(target.getArmor(0, true)).thenReturn(0);
+        when(target.getInternal(0)).thenReturn(10);
+        when(target.getOArmor(0)).thenReturn(12);
+        when(target.getOArmor(0, true)).thenReturn(0);
+        when(target.getOInternal(0)).thenReturn(10);
+
+        Game game = mock(Game.class);
+        when(game.getEntity(1)).thenReturn(attacker);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        reports.add(reportWithText(3100, "<a href='#entity:1'>Archer</a>"));
+
+        addWeaponAttack(reports, "LRM 20", 2);
+        reports.add(reportWithText(3325, ": 12 missile(s) hit. Cluster roll (2d6): 8"));
+        reports.add(damageReport(6065, 5, "RA"));
+        reports.add(armorRemainingReport(7));
+
+        addWeaponAttack(reports, "PPC", 2);
+        reports.add(damageReport(6065, 2, "RA"));
+        reports.add(armorRemainingReport(5));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+        assertEquals(2, steps.size());
+        assertEquals("Archer ARC-2W hits Centurion CN9-K #2 with a LRM 20",
+              steps.getFirst().combatHeadline());
+        assertEquals("Cluster result: 12 missile(s) hit (roll 8)", steps.getFirst().clusterResultLine());
+        assertEquals("", steps.getLast().clusterResultLine());
+
+        assertEquals(12, steps.getFirst().beforeAttack().getFirst().armor());
+        assertEquals(7, steps.getFirst().afterAttack().getFirst().armor());
+        assertEquals(7, steps.getLast().beforeAttack().getFirst().armor());
+        assertEquals(5, steps.getLast().afterAttack().getFirst().armor());
+    }
+
     private static void addWeaponAttack(List<Report> reports, String weapon, int targetId) {
         Report attack = new Report(3115);
         attack.add(weapon, false);
@@ -170,5 +218,12 @@ class DiceRevealQueueControllerTest {
 
     private static Report armorRemainingReport(int remaining) {
         return new Report(6085).add(remaining);
+    }
+
+    private static Report reportWithText(int messageId, String text) {
+        Report report = mock(Report.class);
+        report.messageId = messageId;
+        when(report.text()).thenReturn(text);
+        return report;
     }
 }

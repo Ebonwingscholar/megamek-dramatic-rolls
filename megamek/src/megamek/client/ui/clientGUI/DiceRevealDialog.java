@@ -37,7 +37,11 @@ import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.util.HashMap;
 import java.util.Map;
 import javax.imageio.ImageIO;
@@ -90,6 +94,7 @@ public final class DiceRevealDialog extends JDialog {
     private final UnitImageCard targetCard = new UnitImageCard();
     private final JLabel targetLabel = new JLabel();
     private final JLabel outcomeLabel = new JLabel(" ");
+    private final JLabel clusterLabel = new JLabel(" ", SwingConstants.CENTER);
     private final JTextArea damageSummaryArea = new JTextArea();
     private final JLabel instructionLabel = new JLabel(
           Messages.getString("DiceRevealDialog.revealRoll"), SwingConstants.CENTER);
@@ -146,6 +151,7 @@ public final class DiceRevealDialog extends JDialog {
         currentStep = step;
         targetLabel.setText(Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()));
         outcomeLabel.setText(" ");
+        clusterLabel.setText(step.clusterResultLine().isBlank() ? " " : step.clusterResultLine());
         instructionLabel.setText(Messages.getString("DiceRevealDialog.revealRoll"));
         finalDie1 = step.die1();
         finalDie2 = step.die2();
@@ -161,7 +167,7 @@ public final class DiceRevealDialog extends JDialog {
         targetCard.setUnit(target == null ? "" : target.getShortName(),
               "", imageFor(tilesetManager, target));
         updateDamageSummary(step);
-        hitDiagram.displayTarget(target, step.hit() ? step.hitLocations() : java.util.List.of());
+        hitDiagram.displayTarget(target, step, step.hit() ? step.hitLocations() : java.util.List.of());
         playRollSound();
         animationStart = System.nanoTime();
         animationTimer.start();
@@ -189,7 +195,10 @@ public final class DiceRevealDialog extends JDialog {
         outcomeLabel.setHorizontalAlignment(SwingConstants.CENTER);
         headline.add(targetLabel);
         headline.add(outcomeLabel);
-        result.add(headline, BorderLayout.NORTH);
+        JPanel headlineBlock = new JPanel(new BorderLayout(0, 3));
+        headlineBlock.add(headline, BorderLayout.NORTH);
+        headlineBlock.add(clusterLabel, BorderLayout.SOUTH);
+        result.add(headlineBlock, BorderLayout.NORTH);
         damageSummaryArea.setEditable(false);
         damageSummaryArea.setLineWrap(true);
         damageSummaryArea.setWrapStyleWord(true);
@@ -407,11 +416,15 @@ public final class DiceRevealDialog extends JDialog {
         landed = true;
         instructionLabel.setText(Messages.getString("DiceRevealDialog.nextRoll"));
         if (currentStep != null) {
-            String outcome = Messages.getString(currentStep.hit() ? "DiceRevealDialog.hit" : "DiceRevealDialog.miss");
-            outcomeLabel.setText(outcome);
+            outcomeLabel.setText(formatHeadline(currentStep.combatHeadline()));
             outcomeLabel.setForeground(currentStep.hit() ? new Color(0x247A38) : new Color(0xA52A2A));
             hitDiagram.revealLocations();
         }
+    }
+
+    private static String formatHeadline(String headline) {
+        String escaped = headline.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return "<html><div style='width: 520px; text-align: center;'>" + escaped + "</div></html>";
     }
 
     private void stopAnimation() {
@@ -601,7 +614,12 @@ public final class DiceRevealDialog extends JDialog {
               Mek.LOC_RIGHT_LEG, new int[] { 87, 108 });
 
         private final ArmorPanel armorPanel;
+        private final JPanel diagramCards = new JPanel(new java.awt.CardLayout());
+        private final JLabel unavailableLabel = new JLabel(
+              Messages.getString("DiceRevealDialog.snapshotUnavailable"), SwingConstants.CENTER);
         private Entity target;
+        private Entity snapshotEntity;
+        private DiceRevealStep step;
         private java.util.List<String> pendingHitLocations = java.util.List.of();
         private java.util.List<String> hitLocations = java.util.List.of();
 
@@ -617,22 +635,67 @@ public final class DiceRevealDialog extends JDialog {
             armorPanel.setFitToWindow(true);
             setMinimumSize(new Dimension(250, 300));
             setPreferredSize(new Dimension(270, 360));
-            add(armorPanel, BorderLayout.CENTER);
+            diagramCards.add(armorPanel, "diagram");
+            diagramCards.add(unavailableLabel, "unavailable");
+            add(diagramCards, BorderLayout.CENTER);
         }
 
-        private void displayTarget(Entity target, java.util.List<String> locations) {
+        private void displayTarget(Entity target,
+                                   DiceRevealStep step,
+                                   java.util.List<String> locations) {
             this.target = target;
+            this.step = step;
             pendingHitLocations = java.util.List.copyOf(locations);
             hitLocations = java.util.List.of();
-            if (target != null && armorPanel.isDisplayable()) {
-                armorPanel.displayMek(target);
+            snapshotEntity = copyEntity(target);
+            if (snapshotEntity == null) {
+                ((java.awt.CardLayout) diagramCards.getLayout()).show(diagramCards, "unavailable");
+                return;
             }
+            showSnapshot(step.beforeAttack());
             repaint();
         }
 
         private void revealLocations() {
             hitLocations = pendingHitLocations;
+            if (step != null) {
+                showSnapshot(step.afterAttack());
+            }
             armorPanel.repaint();
+        }
+
+        private void showSnapshot(java.util.List<DiceRevealStep.LocationState> locations) {
+            if (snapshotEntity == null) {
+                return;
+            }
+            for (DiceRevealStep.LocationState location : locations) {
+                snapshotEntity.setArmor(location.armor(), location.location());
+                if (snapshotEntity.hasRearArmor(location.location())) {
+                    snapshotEntity.setArmor(location.rearArmor(), location.location(), true);
+                }
+                snapshotEntity.setInternal(location.internal(), location.location());
+            }
+            armorPanel.displayMek(snapshotEntity);
+            ((java.awt.CardLayout) diagramCards.getLayout()).show(diagramCards, "diagram");
+        }
+
+        private static Entity copyEntity(Entity entity) {
+            if (entity == null) {
+                return null;
+            }
+            try {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
+                    output.writeObject(entity);
+                }
+                try (ObjectInputStream input = new ObjectInputStream(
+                      new ByteArrayInputStream(bytes.toByteArray()))) {
+                    return (Entity) input.readObject();
+                }
+            } catch (IOException | ClassNotFoundException exception) {
+                logger.error(exception, "Unable to create a detached damage snapshot for Dice Reveal");
+                return null;
+            }
         }
 
         private void paintHitMarkers(Graphics graphics) {
@@ -670,8 +733,10 @@ public final class DiceRevealDialog extends JDialog {
         @Override
         public void addNotify() {
             super.addNotify();
-            if (target != null) {
-                armorPanel.displayMek(target);
+            if (snapshotEntity != null && step != null) {
+                showSnapshot(step.beforeAttack());
+            } else if (target != null) {
+                ((java.awt.CardLayout) diagramCards.getLayout()).show(diagramCards, "unavailable");
             }
         }
     }

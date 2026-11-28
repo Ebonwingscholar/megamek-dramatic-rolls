@@ -31,6 +31,7 @@ import javax.swing.SwingUtilities;
 
 import megamek.common.Report;
 import megamek.common.enums.GamePhase;
+import megamek.common.equipment.IArmorState;
 import megamek.common.game.Game;
 import megamek.common.units.Entity;
 
@@ -39,6 +40,7 @@ import megamek.common.units.Entity;
  * The server reports remain unchanged and continue to be shown by the normal report UI.
  */
 public final class DiceRevealQueueController {
+    private static final int UNKNOWN_DAMAGE_STATE = Integer.MIN_VALUE;
     private static final Pattern ENTITY_LINK = Pattern.compile("#entity:(\\d+)");
     private static final Pattern ROLL_TOOLTIP = Pattern.compile("rolls:\\s*(\\d+)\\s*,\\s*(\\d+)");
     private static final Pattern TARGET_NUMBER = Pattern.compile("needs\\s+(\\d+)", Pattern.CASE_INSENSITIVE);
@@ -48,6 +50,11 @@ public final class DiceRevealQueueController {
           "(\\d+)\\s+Armor remaining", Pattern.CASE_INSENSITIVE);
     private static final Pattern INTERNAL_REMAINING = Pattern.compile(
           "(\\d+)\\s+Internal Structure remaining", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLUSTER_HIT = Pattern.compile(
+          "(\\d+)\\s+(missile(?:\\(s\\)|s)?|shots?|rounds?)\\s+hit", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLUSTER_ROLL = Pattern.compile(
+          "cluster(?:\\s+damage)?\\s+roll(?:\\s*\\(2d6\\))?\\s*[:=]?\\s*(\\d+)",
+          Pattern.CASE_INSENSITIVE);
     private static final Pattern HTML_TAG = Pattern.compile("<[^>]*>");
     private static final Set<Integer> PHYSICAL_ACTION_MESSAGES = Set.of(
           4010, 4055, 4070, 4085, 4110, 4145, 4146, 4155, 4210, 4212, 4246, 4290, 4295, 4305);
@@ -226,22 +233,50 @@ public final class DiceRevealQueueController {
         String renderedOutcome = outcomeText.toString();
         boolean hit = !renderedOutcome.contains("class='miss'")
               && (renderedOutcome.contains("class='success'") || die1 + die2 >= targetNumber);
+        String clusterSummary = extractClusterSummary(reports, diceIndex + 1, end);
         List<DiceRevealStep.DamageLocationChange> damageChanges = collectDamageDetails(target, reports,
               diceIndex + 1, end);
         List<String> hitLocations = hit
               ? damageChanges.stream().map(DiceRevealStep.DamageLocationChange::locationName).distinct().toList()
               : List.of();
-        return new DiceRevealStep(attacker == null ? "Unknown attacker" : attacker.getShortName(),
+        return new DiceRevealStep(attacker == null ? "Unknown attacker" : attacker.getDisplayName(),
               attacker == null ? Entity.NONE : attacker.getId(),
               actionName,
               targetNumber,
               die1,
               die2,
               hit,
+              target.getDisplayName(),
+              clusterSummary,
               target.getId(),
               hitLocations,
               hit ? damageSummary(damageChanges, hitLocations) : "",
-              hit ? damageChanges : List.of());
+              hit ? damageChanges : List.of(),
+              List.of(),
+              List.of());
+    }
+
+    private static String extractClusterSummary(List<Report> reports, int start, int end) {
+        String hitSummary = "";
+        String rollValue = "";
+        for (int i = start; i < end; i++) {
+            String text = stripHtml(reports.get(i).text()).replace("&nbsp;", " ");
+            Matcher hitMatcher = CLUSTER_HIT.matcher(text);
+            if (hitMatcher.find()) {
+                String noun = hitMatcher.group(2).toLowerCase(Locale.ROOT);
+                noun = noun.startsWith("missile") ? "missile(s)"
+                      : noun.endsWith("s") ? noun : noun + "s";
+                hitSummary = hitMatcher.group(1) + " " + noun + " hit";
+            }
+            Matcher rollMatcher = CLUSTER_ROLL.matcher(text);
+            if (rollMatcher.find()) {
+                rollValue = rollMatcher.group(1);
+            }
+        }
+        if (hitSummary.isBlank()) {
+            return rollValue.isBlank() ? "" : "roll " + rollValue;
+        }
+        return rollValue.isBlank() ? hitSummary : hitSummary + " (roll " + rollValue + ")";
     }
 
     private static int findAttackEnd(List<Report> reports, int start) {
@@ -346,7 +381,7 @@ public final class DiceRevealQueueController {
             if (armorRemaining.find()) {
                 current.armorAfter = Integer.parseInt(armorRemaining.group(1));
             } else if (report.messageId == 6090) {
-                current.armorAfter = 0;
+                current.armorAfter = IArmorState.ARMOR_DESTROYED;
                 current.destroyed = true;
             } else if (internalRemaining.find()) {
                 current.internalAfter = Integer.parseInt(internalRemaining.group(1));
@@ -439,23 +474,24 @@ public final class DiceRevealQueueController {
         for (int stepIndex = steps.size() - 1; stepIndex >= 0; stepIndex--) {
             DiceRevealStep step = steps.get(stepIndex);
             Entity target = game.getEntity(step.targetUnitId());
-            if (target == null || step.damageChanges().isEmpty()) {
+            if (target == null) {
                 continue;
             }
 
             TargetDamageState state = states.computeIfAbsent(target.getId(), ignored -> new TargetDamageState(target));
+            List<DiceRevealStep.LocationState> afterAttack = state.snapshot();
             List<DiceRevealStep.DamageLocationChange> reconstructed = new ArrayList<>(
                   java.util.Collections.nCopies(step.damageChanges().size(), null));
             for (int changeIndex = step.damageChanges().size() - 1; changeIndex >= 0; changeIndex--) {
                 DiceRevealStep.DamageLocationChange change = step.damageChanges().get(changeIndex);
-                int armorAfter = change.armorAfter() >= 0
+                int armorAfter = change.armorAfter() != UNKNOWN_DAMAGE_STATE
                       ? change.armorAfter() : state.armor(change.location(), change.rear());
-                int internalAfter = change.internalAfter() >= 0
+                int internalAfter = change.internalAfter() != UNKNOWN_DAMAGE_STATE
                       ? change.internalAfter() : state.internal(change.location());
                 int armorBefore = Math.min(state.originalArmor(change.location(), change.rear()),
-                      armorAfter + change.armorDamage());
+                      Math.max(0, armorAfter) + change.armorDamage());
                 int internalBefore = Math.min(state.originalInternal(change.location()),
-                      internalAfter + change.internalDamage());
+                      Math.max(0, internalAfter) + change.internalDamage());
                 state.setArmor(change.location(), change.rear(), armorBefore);
                 state.setInternal(change.location(), internalBefore);
                 reconstructed.set(changeIndex, new DiceRevealStep.DamageLocationChange(
@@ -464,8 +500,9 @@ public final class DiceRevealQueueController {
                       armorBefore, armorAfter, internalBefore, internalAfter));
             }
             steps.set(stepIndex, new DiceRevealStep(step.attackerName(), step.attackerUnitId(), step.actionName(),
-                  step.targetNumber(), step.die1(), step.die2(), step.hit(), step.targetUnitId(),
-                  step.hitLocations(), step.damageSummary(), reconstructed));
+                  step.targetNumber(), step.die1(), step.die2(), step.hit(), step.targetName(), step.clusterSummary(),
+                  step.targetUnitId(), step.hitLocations(), step.damageSummary(), reconstructed,
+                  state.snapshot(), afterAttack));
         }
     }
 
@@ -476,8 +513,8 @@ public final class DiceRevealQueueController {
         private int internalDamage;
         private boolean critical;
         private boolean destroyed;
-        private int armorAfter = -1;
-        private int internalAfter = -1;
+        private int armorAfter = UNKNOWN_DAMAGE_STATE;
+        private int internalAfter = UNKNOWN_DAMAGE_STATE;
 
         private DamageAccumulator(int location, boolean rear) {
             this.location = location;
@@ -502,9 +539,9 @@ public final class DiceRevealQueueController {
             originalRearArmor = new int[locations];
             originalInternal = new int[locations];
             for (int location = 0; location < locations; location++) {
-                armor[location] = Math.max(0, target.getArmor(location));
-                rearArmor[location] = Math.max(0, target.getArmor(location, true));
-                internal[location] = Math.max(0, target.getInternal(location));
+                armor[location] = target.getArmor(location);
+                rearArmor[location] = target.getArmor(location, true);
+                internal[location] = target.getInternal(location);
                 originalArmor[location] = Math.max(0, target.getOArmor(location));
                 originalRearArmor[location] = Math.max(0, target.getOArmor(location, true));
                 originalInternal[location] = Math.max(0, target.getOInternal(location));
@@ -533,6 +570,15 @@ public final class DiceRevealQueueController {
 
         private void setInternal(int location, int value) {
             internal[location] = value;
+        }
+
+        private List<DiceRevealStep.LocationState> snapshot() {
+            List<DiceRevealStep.LocationState> snapshot = new ArrayList<>(armor.length);
+            for (int location = 0; location < armor.length; location++) {
+                snapshot.add(new DiceRevealStep.LocationState(location, armor[location],
+                      rearArmor[location], internal[location]));
+            }
+            return List.copyOf(snapshot);
         }
     }
 }
