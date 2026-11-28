@@ -22,6 +22,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -83,9 +84,11 @@ public final class DiceRevealDialog extends JDialog {
     private final JLabel actionLabel = new JLabel();
     private final JLabel targetLabel = new JLabel();
     private final JLabel outcomeLabel = new JLabel(" ");
-    private final JLabel instructionLabel = new JLabel("Space: reveal roll", SwingConstants.CENTER);
+    private final JLabel instructionLabel = new JLabel(
+          Messages.getString("DiceRevealDialog.revealRoll"), SwingConstants.CENTER);
     private final HitDiagramPanel hitDiagram;
     private final Timer animationTimer;
+    private final JButton nextButton = new JButton(Messages.getString("DiceRevealDialog.nextButton"));
     private long animationStart;
     private int finalDie1;
     private int finalDie2;
@@ -95,8 +98,10 @@ public final class DiceRevealDialog extends JDialog {
     private boolean keyDispatcherInstalled;
     private javax.swing.JRootPane ownerRootPane;
     private Object previousOwnerSpaceBinding;
+    private Object previousOwnerEnterBinding;
     private Object previousOwnerEscapeBinding;
     private Action previousOwnerSpaceAction;
+    private Action previousOwnerEnterAction;
     private Action previousOwnerEscapeAction;
 
     public DiceRevealDialog(Window owner, Game game, Runnable advance, Runnable skipAll) {
@@ -119,6 +124,7 @@ public final class DiceRevealDialog extends JDialog {
             }
         });
         setContentPane(createContent());
+        getRootPane().setDefaultButton(nextButton);
         installKeyBindings();
         setMinimumSize(new Dimension(760, 480));
         setPreferredSize(new Dimension(760, 480));
@@ -144,6 +150,7 @@ public final class DiceRevealDialog extends JDialog {
         playRollSound();
         animationStart = System.nanoTime();
         animationTimer.start();
+        SwingUtilities.invokeLater(nextButton::requestFocusInWindow);
     }
 
     private JPanel createContent() {
@@ -173,22 +180,22 @@ public final class DiceRevealDialog extends JDialog {
         content.add(rollPanel, BorderLayout.CENTER);
         content.add(hitDiagram, BorderLayout.EAST);
 
+        nextButton.addActionListener(event -> handleNextAction());
         JButton skipButton = new JButton(Messages.getString("DiceRevealDialog.skipAll"));
         skipButton.setFocusable(false);
         skipButton.addActionListener(event -> skipAll.run());
-        content.add(skipButton, BorderLayout.SOUTH);
+        JPanel controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        controls.add(nextButton);
+        controls.add(skipButton);
+        content.add(controls, BorderLayout.SOUTH);
         return content;
     }
 
     private void installKeyBindings() {
-        AbstractAction spaceAction = new AbstractAction() {
+        AbstractAction nextAction = new AbstractAction() {
             @Override
             public void actionPerformed(ActionEvent event) {
-                if (landed) {
-                    advance.run();
-                } else {
-                    landRoll();
-                }
+                handleNextAction();
             }
         };
         AbstractAction skipAction = new AbstractAction() {
@@ -197,18 +204,31 @@ public final class DiceRevealDialog extends JDialog {
                 skipAll.run();
             }
         };
-        bindKey(getRootPane(), "SPACE", "diceRevealSpace", spaceAction);
+        bindKey(getRootPane(), "SPACE", "diceRevealSpace", nextAction);
+        bindKey(getRootPane(), "ENTER", "diceRevealEnter", nextAction);
         bindKey(getRootPane(), "ESCAPE", "diceRevealSkip", skipAction);
         if (getOwner() instanceof RootPaneContainer rootPaneContainer) {
             ownerRootPane = rootPaneContainer.getRootPane();
             previousOwnerSpaceBinding = ownerRootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
                   .get(KeyStroke.getKeyStroke("SPACE"));
+            previousOwnerEnterBinding = ownerRootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+                  .get(KeyStroke.getKeyStroke("ENTER"));
             previousOwnerEscapeBinding = ownerRootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
                   .get(KeyStroke.getKeyStroke("ESCAPE"));
             previousOwnerSpaceAction = ownerRootPane.getActionMap().get("diceRevealSpace");
+            previousOwnerEnterAction = ownerRootPane.getActionMap().get("diceRevealEnter");
             previousOwnerEscapeAction = ownerRootPane.getActionMap().get("diceRevealSkip");
-            bindKey(ownerRootPane, "SPACE", "diceRevealSpace", spaceAction);
+            bindKey(ownerRootPane, "SPACE", "diceRevealSpace", nextAction);
+            bindKey(ownerRootPane, "ENTER", "diceRevealEnter", nextAction);
             bindKey(ownerRootPane, "ESCAPE", "diceRevealSkip", skipAction);
+        }
+    }
+
+    private void handleNextAction() {
+        if (landed) {
+            advance.run();
+        } else {
+            landRoll();
         }
     }
 
@@ -216,7 +236,9 @@ public final class DiceRevealDialog extends JDialog {
         if (keyEvent.getID() != KeyEvent.KEY_PRESSED || !isVisible()) {
             return false;
         }
-        if ((keyEvent.getKeyCode() != KeyEvent.VK_SPACE) && (keyEvent.getKeyCode() != KeyEvent.VK_ESCAPE)) {
+        if ((keyEvent.getKeyCode() != KeyEvent.VK_SPACE)
+              && (keyEvent.getKeyCode() != KeyEvent.VK_ENTER)
+              && (keyEvent.getKeyCode() != KeyEvent.VK_ESCAPE)) {
             return false;
         }
         if (!(keyEvent.getSource() instanceof Component source)) {
@@ -226,14 +248,10 @@ public final class DiceRevealDialog extends JDialog {
         if ((focusedWindow != this) && (focusedWindow != getOwner())) {
             return false;
         }
-        if (keyEvent.getKeyCode() == KeyEvent.VK_SPACE) {
-            if (landed) {
-                advance.run();
-            } else {
-                landRoll();
-            }
-        } else {
+        if (keyEvent.getKeyCode() == KeyEvent.VK_ESCAPE) {
             skipAll.run();
+        } else {
+            handleNextAction();
         }
         keyEvent.consume();
         return true;
@@ -266,6 +284,7 @@ public final class DiceRevealDialog extends JDialog {
             return;
         }
         restoreOwnerBinding("SPACE", "diceRevealSpace", previousOwnerSpaceBinding, previousOwnerSpaceAction);
+        restoreOwnerBinding("ENTER", "diceRevealEnter", previousOwnerEnterBinding, previousOwnerEnterAction);
         restoreOwnerBinding("ESCAPE", "diceRevealSkip", previousOwnerEscapeBinding, previousOwnerEscapeAction);
         ownerRootPane = null;
     }
@@ -377,6 +396,9 @@ public final class DiceRevealDialog extends JDialog {
             removeKeyEventDispatcher();
         }
         super.setVisible(visible);
+        if (visible) {
+            SwingUtilities.invokeLater(nextButton::requestFocusInWindow);
+        }
     }
 
     private static final class DieView extends JPanel {
