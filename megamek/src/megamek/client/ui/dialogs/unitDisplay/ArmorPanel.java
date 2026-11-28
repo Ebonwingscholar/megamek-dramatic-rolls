@@ -33,6 +33,7 @@
 package megamek.client.ui.dialogs.unitDisplay;
 
 import java.awt.Dimension;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Shape;
 import java.io.Serial;
@@ -354,6 +355,13 @@ public class ArmorPanel extends PicMap {
      */
     public Shape getArmorLocationShape(int location, boolean rear) {
         return displayedMapSet == null ? null : displayedMapSet.getArmorLocationShape(location, rear);
+    }
+
+    /**
+     * Returns the center of the displayed armor value's text baseline, in PicMap content coordinates.
+     */
+    public Point getArmorValueAnchor(int location, boolean rear) {
+        return displayedMapSet == null ? null : displayedMapSet.getArmorValueAnchor(location, rear);
     }
 
     /**

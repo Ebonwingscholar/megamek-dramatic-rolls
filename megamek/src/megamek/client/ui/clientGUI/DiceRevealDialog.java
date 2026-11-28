@@ -24,12 +24,14 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.Image;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
+import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.Window;
@@ -39,8 +41,6 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
-import java.awt.geom.Point2D;
-import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -50,6 +50,7 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import javax.imageio.ImageIO;
@@ -748,28 +749,38 @@ public final class DiceRevealDialog extends JDialog {
             double scale = armorPanel.getDisplayScale();
             AffineTransform scaleTransform = AffineTransform.getScaleInstance(scale, scale);
             Set<HitLocation> renderedLocations = new HashSet<>();
+            Map<HitLocation, Integer> damageByLocation = new LinkedHashMap<>();
             for (DiceRevealStep.DamageLocationChange change : hitLocations) {
                 HitLocation hitLocation = new HitLocation(change.location(), change.rear());
-                if (!renderedLocations.add(hitLocation)) {
+                int damage = change.armorDamage() + change.internalDamage();
+                if (damage > 0) {
+                    damageByLocation.merge(hitLocation, damage, Integer::sum);
+                }
+                if (renderedLocations.add(hitLocation)) {
+                    Shape locationShape = armorPanel.getArmorLocationShape(change.location(), change.rear());
+                    if (locationShape != null) {
+                        Shape scaledShape = scaleTransform.createTransformedShape(locationShape);
+                        paintExteriorOutline(g, scaledShape);
+                    }
+                }
+            }
+            for (Map.Entry<HitLocation, Integer> damage : damageByLocation.entrySet()) {
+                Point anchor = armorPanel.getArmorValueAnchor(damage.getKey().location(), damage.getKey().rear());
+                if (anchor == null) {
                     continue;
                 }
-                Shape locationShape = armorPanel.getArmorLocationShape(change.location(), change.rear());
-                if (locationShape == null) {
-                    continue;
-                }
-                Shape scaledShape = scaleTransform.createTransformedShape(locationShape);
-                paintExteriorOutline(g, scaledShape);
-
-                Point2D anchor = markerAnchor(locationShape, change.location(), change.rear());
-                Point2D scaledAnchor = scaleTransform.transform(anchor, null);
-                int x = (int) Math.round(scaledAnchor.getX());
-                int y = (int) Math.round(scaledAnchor.getY());
-                g.setColor(new Color(0x252A32));
-                g.fillOval(x - 5, y - 5, 10, 10);
-                g.setColor(Color.WHITE);
-                g.drawOval(x - 4, y - 4, 8, 8);
-                g.setColor(new Color(0xD71920));
-                g.fillOval(x - 3, y - 3, 6, 6);
+                String label = "-" + damage.getValue();
+                float labelFontSize = (float) Math.max(8, (g.getFont().getSize2D() - 2) * scale);
+                Font labelFont = g.getFont().deriveFont(Font.BOLD, labelFontSize);
+                g.setFont(labelFont);
+                int x = (int) Math.round(anchor.x * scale);
+                int y = (int) Math.round((anchor.y + 13) * scale);
+                FontMetrics metrics = g.getFontMetrics();
+                x -= metrics.stringWidth(label) / 2;
+                g.setColor(new Color(0x171B21));
+                g.drawString(label, x + 1, y + 1);
+                g.setColor(new Color(0xFF3B30));
+                g.drawString(label, x, y);
             }
             g.dispose();
         }
@@ -779,7 +790,7 @@ public final class DiceRevealDialog extends JDialog {
             graphics.setColor(new Color(0x18212B));
             graphics.fill(darkHalo);
             Area brightEdge = exteriorStroke(shape, 2.5f);
-            graphics.setColor(new Color(0x76F7FF));
+            graphics.setColor(new Color(0xFF1E18));
             graphics.fill(brightEdge);
         }
 
@@ -788,40 +799,6 @@ public final class DiceRevealDialog extends JDialog {
                   .createStrokedShape(shape));
             strokeArea.subtract(new Area(shape));
             return strokeArea;
-        }
-
-        private static Point2D markerAnchor(Shape shape, int location, boolean rear) {
-            Rectangle2D bounds = shape.getBounds2D();
-            double yFraction = rear ? 0.84 : switch (location) {
-                case Mek.LOC_HEAD -> 0.13;
-                case Mek.LOC_LEFT_LEG, Mek.LOC_RIGHT_LEG -> 0.92;
-                default -> 0.84;
-            };
-            double preferredX = bounds.getCenterX();
-            double preferredY = bounds.getY() + bounds.getHeight() * yFraction;
-            if (shape.contains(preferredX, preferredY)) {
-                return new Point2D.Double(preferredX, preferredY);
-            }
-
-            Point2D nearestInteriorPoint = new Point2D.Double(bounds.getCenterX(), bounds.getCenterY());
-            double nearestDistance = Double.POSITIVE_INFINITY;
-            for (int row = 1; row < 20; row++) {
-                double y = bounds.getY() + bounds.getHeight() * row / 20.0;
-                for (int column = 1; column < 20; column++) {
-                    double x = bounds.getX() + bounds.getWidth() * column / 20.0;
-                    if (!shape.contains(x, y)) {
-                        continue;
-                    }
-                    double dx = (x - preferredX) / bounds.getWidth();
-                    double dy = (y - preferredY) / bounds.getHeight();
-                    double distance = dx * dx + dy * dy;
-                    if (distance < nearestDistance) {
-                        nearestDistance = distance;
-                        nearestInteriorPoint.setLocation(x, y);
-                    }
-                }
-            }
-            return nearestInteriorPoint;
         }
 
         private record HitLocation(int location, boolean rear) {

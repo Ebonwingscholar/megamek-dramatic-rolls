@@ -40,6 +40,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Image;
+import java.awt.Point;
 import java.awt.Polygon;
 import java.awt.Shape;
 import java.util.Set;
@@ -209,6 +210,15 @@ public class QuadMapSet implements DisplayMapSet {
             return null;
         }
         return areas[areaIndex].getAreaShape();
+    }
+
+    @Override
+    public Point getArmorValueAnchor(int location, boolean rear) {
+        int labelIndex = (rear ? REAR_AREA_OFFSET : 0) + location;
+        if (labelIndex < 0 || labelIndex >= vLabels.length || vLabels[labelIndex] == null) {
+            return null;
+        }
+        return vLabels[labelIndex].getTextBaselineCenter();
     }
 
     @Override

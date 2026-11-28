@@ -34,6 +34,7 @@
 
 package megamek.client.ui.widget.mapset;
 
+import java.awt.Point;
 import java.awt.Shape;
 import java.util.Set;
 import java.util.Vector;
@@ -56,6 +57,13 @@ public interface DisplayMapSet {
      * Returns the exact armor polygon for a location, in PicMap content coordinates.
      */
     default Shape getArmorLocationShape(int location, boolean rear) {
+        return null;
+    }
+
+    /**
+     * Returns the center of the armor value's text baseline, in PicMap content coordinates.
+     */
+    default Point getArmorValueAnchor(int location, boolean rear) {
         return null;
     }
 

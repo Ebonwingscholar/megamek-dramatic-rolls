@@ -38,6 +38,7 @@ package megamek.client.ui.widget.picmap;
 import java.awt.Color;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
+import java.awt.Point;
 import java.awt.Rectangle;
 
 /*
@@ -59,6 +60,13 @@ public class PMValueLabel extends PMSimpleLabel {
     public void setValue(String value) {
         string = value;
         width = fm.stringWidth(string);
+    }
+
+    /**
+     * Returns the horizontal center and text baseline used to draw this value.
+     */
+    public Point getTextBaselineCenter() {
+        return new Point(x, y - fm.getMaxDescent());
     }
 
     @Override
