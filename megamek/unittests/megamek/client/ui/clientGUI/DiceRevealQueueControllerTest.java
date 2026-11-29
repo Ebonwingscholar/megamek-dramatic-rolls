@@ -123,7 +123,8 @@ class DiceRevealQueueControllerTest {
         reports.add(armorRemainingReport(5));
 
         List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
-        assertEquals(1, steps.size());
+        assertEquals(2, steps.size());
+        assertEquals(DiceRevealStep.EventType.CRITICAL.label(), steps.getLast().eventLabel());
         List<DiceRevealStep.DamageLocationChange> changes = steps.getFirst().damageChanges();
         assertEquals(3, changes.size());
         assertEquals(List.of("Right Arm", "Center Torso", "Right Arm"),
@@ -221,6 +222,140 @@ class DiceRevealQueueControllerTest {
         assertEquals(10, change.internalAfter());
         assertFalse(change.destroyed());
         assertFalse(steps.getFirst().damageSummary().contains("destroyed"));
+    }
+
+    @Test
+    void revealsPhysicalAttacksAndKeepsFollowingCriticalsAndSelfDamageInOrder() {
+        Entity attacker = mock(Entity.class);
+        when(attacker.getId()).thenReturn(1);
+        when(attacker.getDisplayName()).thenReturn("Brawler");
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 8, 8);
+        Game game = mock(Game.class);
+        when(game.getEntity(1)).thenReturn(attacker);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+
+        reports.add(reportWithText(4005, "Physical attacks for <a href='#entity:1'>Brawler</a>"));
+        reports.add(reportWithText(4010, "Punch (right) at <a href='#entity:2'>Target</a>"));
+        reports.add(reportWithText(4025, "; needs 5, rolls <span title='rolls: 4, 3'>7</span> :"));
+        reports.add(reportWithText(4040, "<span class='success'>hits</span>."));
+        reports.add(reportWithText(4095, "Brawler punches itself in the right arm"));
+        reports.add(reportWithText(6180, "<span class='warning'>CRITICAL HIT</span>"));
+        reports.add(reportWithText(6225, "<span class='warning'>CRITICAL HIT on Engine</span>"));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+
+        assertEquals(3, steps.size());
+        assertEquals(DiceRevealStep.Kind.ATTACK, steps.get(0).kind());
+        assertEquals("Punch (right)", steps.get(0).actionName());
+        assertTrue(steps.get(0).hit());
+        assertEquals(DiceRevealStep.EventType.PHYSICAL.label(), steps.get(1).eventLabel());
+        assertFalse(steps.get(1).hasRoll());
+        assertTrue(steps.get(1).eventText().contains("punches itself"));
+        assertEquals(DiceRevealStep.EventType.CRITICAL.label(), steps.get(2).eventLabel());
+        assertTrue(steps.get(2).eventText().contains("Engine"));
+    }
+
+    @Test
+    void revealsCriticalHitWithLocationAndSystemAfterWeaponDamage() {
+        Entity attacker = mock(Entity.class);
+        when(attacker.getId()).thenReturn(1);
+        when(attacker.getDisplayName()).thenReturn("Archer");
+        Entity target = mockTarget(2, "Centurion", "Center Torso", "CT", 8, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(1)).thenReturn(attacker);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+
+        addWeaponAttack(reports, "PPC", 2);
+        reports.add(reportWithText(6065,
+              "Centurion takes 2 damage to Center Torso; a through-armor critical (TAC) is scored."));
+        reports.add(reportWithText(6305, "<span class='warning'>Critical hit on Center Torso</span>"));
+        reports.add(reportWithText(6225, "<span class='warning'>CRITICAL HIT on Engine</span>"));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+
+        assertEquals(2, steps.size());
+        assertEquals(DiceRevealStep.Kind.ATTACK, steps.getFirst().kind());
+        assertEquals(DiceRevealStep.EventType.CRITICAL.label(), steps.get(1).eventLabel());
+        assertTrue(steps.get(1).eventText().contains("TAC"));
+        assertTrue(steps.get(1).eventText().contains("Center Torso"));
+        assertTrue(steps.get(1).eventText().contains("Engine"));
+    }
+
+    @Test
+    void groupsPilotingRollAndKnockdownDamageAsFollowingEvents() {
+        Entity attacker = mock(Entity.class);
+        when(attacker.getId()).thenReturn(1);
+        when(attacker.getDisplayName()).thenReturn("Brawler");
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 8, 8);
+        Game game = mock(Game.class);
+        when(game.getEntity(1)).thenReturn(attacker);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+
+        addWeaponAttack(reports, "Hatchet", 2);
+        reports.add(reportWithText(2180, "Target must make a piloting skill check (hit by physical attack)."));
+        reports.add(reportWithText(2185, "Needs 5 [piloting check], rolls <span title='rolls: 2, 2'>4</span> : falls."));
+        reports.add(reportWithText(2310, "Target falls on its side, suffering 8 damage."));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+
+        assertEquals(3, steps.size());
+        assertEquals(DiceRevealStep.Kind.ATTACK, steps.getFirst().kind());
+        assertEquals(DiceRevealStep.EventType.PSR.label(), steps.get(1).eventLabel());
+        assertTrue(steps.get(1).hasRoll());
+        assertEquals(2, steps.get(1).die1());
+        assertEquals(2, steps.get(1).die2());
+        assertTrue(steps.get(1).eventText().contains("falls"));
+        assertEquals(DiceRevealStep.EventType.FALL.label(), steps.get(2).eventLabel());
+        assertTrue(steps.get(2).eventText().contains("suffering 8 damage"));
+    }
+
+    @Test
+    void revealsHeatShutdownAndAmmoChecksWithRolls() {
+        Game game = mock(Game.class);
+        Entity entity = mock(Entity.class);
+        when(entity.getId()).thenReturn(3);
+        when(entity.getDisplayName()).thenReturn("Warhammer");
+        when(game.getEntity(3)).thenReturn(entity);
+        Report shutdownCheck = reportWithText(5060,
+              "Warhammer needs a 4+ to avoid shutdown, rolls <span title='rolls: 3, 2'>5</span>: shuts down.");
+        shutdownCheck.subject = 3;
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(List.of(
+              reportWithText(5000, "Heat Phase"), shutdownCheck,
+              reportWithText(5065, "Warhammer needs a 4+ to avoid ammo explosion, rolls <span title='rolls: 5, 6'>11</span>: avoids.")),
+              game);
+
+        assertEquals(2, steps.size());
+        assertEquals(DiceRevealStep.EventType.HEAT.label(), steps.getFirst().eventLabel());
+        assertTrue(steps.getFirst().hasRoll());
+        assertEquals(DiceRevealStep.EventType.HEAT.label(), steps.getLast().eventLabel());
+        assertTrue(steps.getLast().eventText().contains("ammo explosion"));
+    }
+
+    private static Entity mockTarget(int id,
+                                     String displayName,
+                                     String locationName,
+                                     String locationAbbr,
+                                     int armor,
+                                     int originalArmor) {
+        Entity target = mock(Entity.class);
+        when(target.getId()).thenReturn(id);
+        when(target.getDisplayName()).thenReturn(displayName);
+        when(target.getShortName()).thenReturn(displayName);
+        when(target.locations()).thenReturn(1);
+        when(target.getLocationName(0)).thenReturn(locationName);
+        when(target.getLocationAbbr(0)).thenReturn(locationAbbr);
+        when(target.hasRearArmor(0)).thenReturn(false);
+        when(target.getArmor(0)).thenReturn(armor);
+        when(target.getArmor(0, true)).thenReturn(0);
+        when(target.getInternal(0)).thenReturn(10);
+        when(target.getOArmor(0)).thenReturn(originalArmor);
+        when(target.getOArmor(0, true)).thenReturn(0);
+        when(target.getOInternal(0)).thenReturn(10);
+        return target;
     }
 
     private static void addWeaponAttack(List<Report> reports, String weapon, int targetId) {
