@@ -41,6 +41,7 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
+import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -765,32 +766,59 @@ public final class DiceRevealDialog extends JDialog {
                 }
             }
             for (Map.Entry<HitLocation, Integer> damage : damageByLocation.entrySet()) {
-                Point anchor = armorPanel.getArmorValueAnchor(damage.getKey().location(), damage.getKey().rear());
+                HitLocation hitLocation = damage.getKey();
+                Point anchor = armorPanel.getArmorValueAnchor(hitLocation.location(), hitLocation.rear());
                 if (anchor == null) {
                     continue;
                 }
                 String label = "-" + damage.getValue();
-                float labelFontSize = (float) Math.max(8, (g.getFont().getSize2D() - 2) * scale);
-                Font labelFont = g.getFont().deriveFont(Font.BOLD, labelFontSize);
+                float labelFontSize = (float) Math.max(9, (g.getFont().getSize2D() - 1) * scale);
+                Font labelFont = new Font(Font.SANS_SERIF, Font.BOLD, Math.round(labelFontSize));
                 g.setFont(labelFont);
-                int x = (int) Math.round(anchor.x * scale);
-                int y = (int) Math.round((anchor.y + 13) * scale);
                 FontMetrics metrics = g.getFontMetrics();
-                x -= metrics.stringWidth(label) / 2;
-                g.setColor(new Color(0x171B21));
-                g.drawString(label, x + 1, y + 1);
-                g.setColor(new Color(0xFF3B30));
-                g.drawString(label, x, y);
+                int horizontalPadding = Math.max(4, (int) Math.round(5 * scale));
+                int verticalPadding = Math.max(2, (int) Math.round(2 * scale));
+                int badgeWidth = metrics.stringWidth(label) + horizontalPadding * 2;
+                int badgeHeight = metrics.getHeight() + verticalPadding * 2;
+                int gap = Math.max(3, (int) Math.round(3 * scale));
+                int x = (int) Math.round(anchor.x * scale) - badgeWidth / 2;
+                int y = (int) Math.round(anchor.y * scale) + gap;
+
+                Shape locationShape = armorPanel.getArmorLocationShape(hitLocation.location(), hitLocation.rear());
+                if (locationShape != null
+                      && locationShape.getBounds2D().getWidth() * scale < badgeWidth + gap * 2) {
+                    Rectangle2D bounds = locationShape.getBounds2D();
+                    boolean leftSide = isLeftSideLocation(hitLocation);
+                    x = leftSide
+                          ? (int) Math.floor(bounds.getMinX() * scale) - badgeWidth - gap
+                          : (int) Math.ceil(bounds.getMaxX() * scale) + gap;
+                }
+
+                g.setColor(new Color(0xEA171B21, true));
+                g.fillRoundRect(x, y, badgeWidth, badgeHeight, 8, 8);
+                g.setColor(new Color(0xFFFF827A, true));
+                g.setStroke(new BasicStroke(1.2f));
+                g.drawRoundRect(x, y, badgeWidth, badgeHeight, 8, 8);
+                g.setColor(Color.WHITE);
+                g.drawString(label, x + horizontalPadding, y + verticalPadding + metrics.getAscent());
             }
             g.dispose();
         }
 
+        private static boolean isLeftSideLocation(HitLocation hitLocation) {
+            return switch (hitLocation.location()) {
+                case Mek.LOC_LEFT_ARM, Mek.LOC_LEFT_TORSO -> true;
+                case Mek.LOC_RIGHT_ARM, Mek.LOC_RIGHT_TORSO -> false;
+                default -> false;
+            };
+        }
+
         private static void paintExteriorOutline(Graphics2D graphics, Shape shape) {
-            Area darkHalo = exteriorStroke(shape, 6f);
+            Area darkHalo = exteriorStroke(shape, 7f);
             graphics.setColor(new Color(0x18212B));
             graphics.fill(darkHalo);
-            Area brightEdge = exteriorStroke(shape, 2.5f);
-            graphics.setColor(new Color(0xFF1E18));
+            Area brightEdge = exteriorStroke(shape, 3f);
+            graphics.setColor(new Color(0xFF6258));
             graphics.fill(brightEdge);
         }
 
