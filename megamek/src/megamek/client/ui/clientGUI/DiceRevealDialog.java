@@ -692,6 +692,7 @@ public final class DiceRevealDialog extends JDialog {
     private static final class HitDiagramPanel extends JPanel {
         private final ArmorPanel armorPanel;
         private final JPanel diagramCards = new JPanel(new java.awt.CardLayout());
+        private final JPanel locationDamageBadges = new JPanel(new GridLayout(0, 2, 4, 4));
         private final JLabel unavailableLabel = new JLabel(
               Messages.getString("DiceRevealDialog.snapshotUnavailable"), SwingConstants.CENTER);
         private Entity target;
@@ -710,9 +711,14 @@ public final class DiceRevealDialog extends JDialog {
                 }
             };
             armorPanel.setFitToWindow(true);
+            locationDamageBadges.setOpaque(false);
+            locationDamageBadges.setVisible(false);
+            JPanel diagramCard = new JPanel(new BorderLayout(0, 4));
+            diagramCard.add(armorPanel, BorderLayout.CENTER);
+            diagramCard.add(locationDamageBadges, BorderLayout.SOUTH);
             setMinimumSize(new Dimension(250, 300));
             setPreferredSize(new Dimension(270, 360));
-            diagramCards.add(armorPanel, "diagram");
+            diagramCards.add(diagramCard, "diagram");
             diagramCards.add(unavailableLabel, "unavailable");
             add(diagramCards, BorderLayout.CENTER);
         }
@@ -724,6 +730,7 @@ public final class DiceRevealDialog extends JDialog {
             this.step = step;
             pendingHitLocations = java.util.List.copyOf(locations);
             hitLocations = java.util.List.of();
+            refreshLocationDamageBadges();
             snapshotEntity = copyEntity(target);
             if (snapshotEntity == null) {
                 ((java.awt.CardLayout) diagramCards.getLayout()).show(diagramCards, "unavailable");
@@ -738,6 +745,7 @@ public final class DiceRevealDialog extends JDialog {
             if (step != null) {
                 showSnapshot(step.afterAttack());
             }
+            refreshLocationDamageBadges();
             armorPanel.repaint();
         }
 
@@ -776,7 +784,7 @@ public final class DiceRevealDialog extends JDialog {
         }
 
         private void paintHitMarkers(Graphics graphics) {
-            if (!(target instanceof Mek) || hitLocations.isEmpty()) {
+            if (hitLocations.isEmpty()) {
                 return;
             }
             Graphics2D g = (Graphics2D) graphics.create();
@@ -786,7 +794,7 @@ public final class DiceRevealDialog extends JDialog {
             Set<HitLocation> renderedLocations = new HashSet<>();
             Map<HitLocation, Integer> damageByLocation = new LinkedHashMap<>();
             for (DiceRevealStep.DamageLocationChange change : hitLocations) {
-                HitLocation hitLocation = new HitLocation(change.location(), change.rear());
+                HitLocation hitLocation = new HitLocation(change.location(), change.rear(), change.locationName());
                 int damage = change.armorDamage() + change.internalDamage();
                 if (damage > 0) {
                     damageByLocation.merge(hitLocation, damage, Integer::sum);
@@ -799,10 +807,15 @@ public final class DiceRevealDialog extends JDialog {
                     }
                 }
             }
+            if (!(target instanceof Mek)) {
+                g.dispose();
+                return;
+            }
             for (Map.Entry<HitLocation, Integer> damage : damageByLocation.entrySet()) {
                 HitLocation hitLocation = damage.getKey();
                 Point anchor = armorPanel.getArmorValueAnchor(hitLocation.location(), hitLocation.rear());
-                if (anchor == null) {
+                if (anchor == null
+                      || armorPanel.getArmorLocationShape(hitLocation.location(), hitLocation.rear()) == null) {
                     continue;
                 }
                 String label = "-" + damage.getValue();
@@ -840,11 +853,36 @@ public final class DiceRevealDialog extends JDialog {
         }
 
         private static boolean isLeftSideLocation(HitLocation hitLocation) {
-            return switch (hitLocation.location()) {
-                case Mek.LOC_LEFT_ARM, Mek.LOC_LEFT_TORSO -> true;
-                case Mek.LOC_RIGHT_ARM, Mek.LOC_RIGHT_TORSO -> false;
-                default -> false;
-            };
+            return hitLocation.locationName().toLowerCase(java.util.Locale.ROOT).contains("left");
+        }
+
+        private void refreshLocationDamageBadges() {
+            locationDamageBadges.removeAll();
+            Map<HitLocation, Integer> damageByLocation = new LinkedHashMap<>();
+            for (DiceRevealStep.DamageLocationChange change : hitLocations) {
+                boolean needsFallbackBadge = !(target instanceof Mek)
+                      || armorPanel.getArmorLocationShape(change.location(), change.rear()) == null;
+                int damage = change.armorDamage() + change.internalDamage();
+                if (needsFallbackBadge && damage > 0) {
+                    HitLocation hitLocation = new HitLocation(change.location(), change.rear(), change.locationName());
+                    damageByLocation.merge(hitLocation, damage, Integer::sum);
+                }
+            }
+            for (Map.Entry<HitLocation, Integer> entry : damageByLocation.entrySet()) {
+                JLabel badge = new JLabel(entry.getKey().locationName() + "  -" + entry.getValue(),
+                      SwingConstants.CENTER);
+                badge.setOpaque(true);
+                badge.setBackground(new Color(0x171B21));
+                badge.setForeground(Color.WHITE);
+                badge.setFont(badge.getFont().deriveFont(Font.BOLD, 11f));
+                badge.setBorder(BorderFactory.createCompoundBorder(
+                      BorderFactory.createLineBorder(new Color(0xFF827A), 1),
+                      BorderFactory.createEmptyBorder(3, 5, 3, 5)));
+                locationDamageBadges.add(badge);
+            }
+            locationDamageBadges.setVisible(locationDamageBadges.getComponentCount() > 0);
+            locationDamageBadges.revalidate();
+            locationDamageBadges.repaint();
         }
 
         private static void paintExteriorOutline(Graphics2D graphics, Shape shape) {
@@ -863,7 +901,7 @@ public final class DiceRevealDialog extends JDialog {
             return strokeArea;
         }
 
-        private record HitLocation(int location, boolean rear) {
+        private record HitLocation(int location, boolean rear, String locationName) {
         }
 
         @Override

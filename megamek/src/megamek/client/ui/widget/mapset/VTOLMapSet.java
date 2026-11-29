@@ -39,7 +39,9 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Image;
+import java.awt.Point;
 import java.awt.Polygon;
+import java.awt.Shape;
 import java.util.Set;
 import java.util.Vector;
 import javax.swing.JComponent;
@@ -191,6 +193,38 @@ public class VTOLMapSet implements DisplayMapSet {
     @Override
     public Vector<BackGroundDrawer> getBackgroundDrawers() {
         return bgDrawers;
+    }
+
+    @Override
+    public Shape getArmorLocationShape(int location, boolean rear) {
+        return switch (location) {
+            case VTOL.LOC_FRONT -> MapSetGeometry.shape(areas, LABEL_FRONT_ARMOR);
+            case VTOL.LOC_RIGHT -> MapSetGeometry.union(areas, LABEL_RIGHT_ARMOR_1, LABEL_RIGHT_ARMOR_2);
+            case VTOL.LOC_LEFT -> MapSetGeometry.union(areas, LABEL_LEFT_ARMOR_1, LABEL_LEFT_ARMOR_2);
+            case VTOL.LOC_REAR -> MapSetGeometry.shape(areas, LABEL_REAR_ARMOR);
+            case VTOL.LOC_ROTOR -> MapSetGeometry.union(areas, LABEL_ROTOR_ARMOR_1, LABEL_ROTOR_ARMOR_2);
+            case VTOL.LOC_TURRET -> MapSetGeometry.shape(areas, LABEL_CHIN_TU_ARMOR);
+            default -> null;
+        };
+    }
+
+    @Override
+    public Point getArmorValueAnchor(int location, boolean rear) {
+        return switch (location) {
+            case VTOL.LOC_FRONT -> MapSetGeometry.anchor(vLabels, LABEL_FRONT_ARMOR);
+            case VTOL.LOC_RIGHT -> MapSetGeometry.center(
+                  MapSetGeometry.anchor(vLabels, LABEL_RIGHT_ARMOR_1),
+                  MapSetGeometry.anchor(vLabels, LABEL_RIGHT_ARMOR_2));
+            case VTOL.LOC_LEFT -> MapSetGeometry.center(
+                  MapSetGeometry.anchor(vLabels, LABEL_LEFT_ARMOR_1),
+                  MapSetGeometry.anchor(vLabels, LABEL_LEFT_ARMOR_2));
+            case VTOL.LOC_REAR -> MapSetGeometry.anchor(vLabels, LABEL_REAR_ARMOR);
+            case VTOL.LOC_ROTOR -> MapSetGeometry.center(
+                  MapSetGeometry.anchor(vLabels, LABEL_ROTOR_ARMOR_1),
+                  MapSetGeometry.anchor(vLabels, LABEL_ROTOR_ARMOR_2));
+            case VTOL.LOC_TURRET -> MapSetGeometry.anchor(vLabels, LABEL_CHIN_TU_ARMOR);
+            default -> null;
+        };
     }
 
     @Override

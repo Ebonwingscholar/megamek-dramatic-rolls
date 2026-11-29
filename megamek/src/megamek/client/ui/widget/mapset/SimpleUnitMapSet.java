@@ -37,7 +37,9 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Image;
+import java.awt.Point;
 import java.awt.Polygon;
+import java.awt.Shape;
 import java.util.Set;
 import java.util.Vector;
 import javax.swing.JComponent;
@@ -73,6 +75,7 @@ public class SimpleUnitMapSet implements DisplayMapSet {
 
     /** The boxes by location, so the ones with a critical hit can be striped. */
     private PMSimplePolygonArea[] areas = new PMSimplePolygonArea[0];
+    private PMValueLabel[] valueLabels = new PMValueLabel[0];
 
     private static final GUIPreferences GUIP = GUIPreferences.getInstance();
     private static final Font FONT_LABEL = new Font(MMConstants.FONT_SANS_SERIF, Font.PLAIN,
@@ -106,9 +109,20 @@ public class SimpleUnitMapSet implements DisplayMapSet {
     }
 
     @Override
+    public Shape getArmorLocationShape(int location, boolean rear) {
+        return MapSetGeometry.shape(areas, location);
+    }
+
+    @Override
+    public Point getArmorValueAnchor(int location, boolean rear) {
+        return MapSetGeometry.anchor(valueLabels, location);
+    }
+
+    @Override
     public void setEntity(Entity entity) {
         content.removeAll();
         areas = new PMSimplePolygonArea[entity.locations()];
+        valueLabels = new PMValueLabel[entity.locations()];
         FontMetrics labelMetrics = jComponent.getFontMetrics(FONT_LABEL);
         FontMetrics valueMetrics = jComponent.getFontMetrics(FONT_VALUE);
 
@@ -147,6 +161,7 @@ public class SimpleUnitMapSet implements DisplayMapSet {
 
             PMValueLabel valueLabel = WidgetUtils.createValueLabel(BOX_LEFT + VALUE_OFFSET_X, top + BOX_HEIGHT / 2,
                   Integer.toString(shown), valueMetrics);
+            valueLabels[location] = valueLabel;
             content.addArea(valueLabel);
             // Color the box by how much is left when there is an original to measure against; a building's current
             // construction factor has no stored original here, so its box is left in the neutral default color.

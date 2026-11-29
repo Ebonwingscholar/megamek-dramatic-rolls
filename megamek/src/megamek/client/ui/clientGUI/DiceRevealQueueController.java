@@ -56,6 +56,27 @@ public final class DiceRevealQueueController {
           "cluster(?:\\s+damage)?\\s+roll(?:\\s*\\(2d6\\))?\\s*[:=]?\\s*(\\d+)",
           Pattern.CASE_INSENSITIVE);
     private static final Pattern HTML_TAG = Pattern.compile("<[^>]*>");
+    private static final Map<String, List<String>> LOCATION_ALIASES = Map.ofEntries(
+          Map.entry("front", List.of("front side", "FR")),
+          Map.entry("right", List.of("right side", "RS")),
+          Map.entry("left", List.of("left side", "LS")),
+          Map.entry("rear", List.of("rear side", "RR", "aft")),
+          Map.entry("aft", List.of("rear", "rear side", "RR")),
+          Map.entry("turret", List.of("TU", "chin turret")),
+          Map.entry("rotor", List.of("RO", "rotors")),
+          Map.entry("frontleftleg", List.of("left front leg")),
+          Map.entry("frontrightleg", List.of("right front leg")),
+          Map.entry("rearleftleg", List.of("left rear leg")),
+          Map.entry("rearrightleg", List.of("right rear leg")),
+          Map.entry("leftwing", List.of("LWG")),
+          Map.entry("rightwing", List.of("RWG")),
+          Map.entry("nose", List.of("NOS")),
+          Map.entry("fr", List.of("front", "front side")),
+          Map.entry("rs", List.of("right", "right side")),
+          Map.entry("ls", List.of("left", "left side")),
+          Map.entry("rr", List.of("rear", "rear side")),
+          Map.entry("tu", List.of("turret", "chin turret")),
+          Map.entry("ro", List.of("rotor")));
     private static final Set<Integer> PHYSICAL_ACTION_MESSAGES = Set.of(
           4010, 4055, 4070, 4085, 4110, 4145, 4146, 4155, 4210, 4212, 4246, 4280, 4290, 4295, 4305, 4315,
           4317, 4450);
@@ -576,32 +597,68 @@ public final class DiceRevealQueueController {
     }
 
     private static int findLocation(Entity target, String reportText) {
+        String[] names = target.getLocationNames();
+        String[] abbreviations = target.getLocationAbbreviations();
+        if (names == null) {
+            names = new String[0];
+        }
+        if (abbreviations == null) {
+            abbreviations = new String[0];
+        }
+        int bestLocation = Entity.LOC_NONE;
+        int bestMatchLength = 0;
         for (int location = 0; location < target.locations(); location++) {
-            if (target.hasRearArmor(location)
-                  && matchesLocation(reportText, target.getLocationAbbr(location) + "R")) {
-                return location;
+            int rearMatchLength = target.hasRearArmor(location)
+                  ? locationMatchLength(reportText, target.getLocationAbbr(location) + "R") : 0;
+            if (rearMatchLength > bestMatchLength) {
+                bestLocation = location;
+                bestMatchLength = rearMatchLength;
             }
-            String name = target.getLocationName(location);
-            if (matchesLocation(reportText, name)) {
-                return location;
+            String name = location < names.length ? names[location] : target.getLocationName(location);
+            int matchLength = locationMatchLength(reportText, name);
+            if (matchLength > bestMatchLength) {
+                bestLocation = location;
+                bestMatchLength = matchLength;
+            }
+            String abbreviation = location < abbreviations.length
+                  ? abbreviations[location] : target.getLocationAbbr(location);
+            matchLength = locationMatchLength(reportText, abbreviation);
+            if (matchLength > bestMatchLength) {
+                bestLocation = location;
+                bestMatchLength = matchLength;
+            }
+            List<String> nameAliases = LOCATION_ALIASES.get(normalizeLocationTerm(name));
+            List<String> abbreviationAliases = LOCATION_ALIASES.get(normalizeLocationTerm(abbreviation));
+            int aliasMatchLength = Math.max(locationAliasMatchLength(reportText, nameAliases),
+                  locationAliasMatchLength(reportText, abbreviationAliases));
+            if (aliasMatchLength > bestMatchLength) {
+                bestLocation = location;
+                bestMatchLength = aliasMatchLength;
             }
         }
-        for (int location = 0; location < target.locations(); location++) {
-            String abbreviation = target.getLocationAbbr(location);
-            if (matchesLocation(reportText, abbreviation)) {
-                return location;
-            }
-        }
-        return Entity.LOC_NONE;
+        return bestLocation;
+    }
+
+    private static int locationAliasMatchLength(String text, List<String> aliases) {
+        return aliases == null ? 0
+              : aliases.stream().mapToInt(alias -> locationMatchLength(text, alias)).max().orElse(0);
+    }
+
+    private static String normalizeLocationTerm(String term) {
+        return term == null ? "" : term.toLowerCase(Locale.ROOT).replaceAll("[^\\p{Alnum}]", "");
     }
 
     private static boolean matchesLocation(String text, String locationName) {
+        return locationMatchLength(text, locationName) > 0;
+    }
+
+    private static int locationMatchLength(String text, String locationName) {
         if (locationName == null || locationName.isBlank()) {
-            return false;
+            return 0;
         }
         Pattern locationPattern = Pattern.compile("(?<![\\p{Alnum}])"
               + Pattern.quote(locationName) + "(?![\\p{Alnum}])", Pattern.CASE_INSENSITIVE);
-        return locationPattern.matcher(text).find();
+        return locationPattern.matcher(text).find() ? locationName.length() : 0;
     }
 
     private static boolean isRearLocation(Entity target, int location, String text) {

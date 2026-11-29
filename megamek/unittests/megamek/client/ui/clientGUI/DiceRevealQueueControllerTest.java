@@ -27,8 +27,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 import megamek.common.Report;
+import megamek.common.battleArmor.BattleArmor;
 import megamek.common.game.Game;
 import megamek.common.units.Entity;
+import megamek.common.units.QuadMek;
+import megamek.common.units.Tank;
 import org.junit.jupiter.api.Test;
 
 class DiceRevealQueueControllerTest {
@@ -143,6 +146,139 @@ class DiceRevealQueueControllerTest {
         assertEquals(2, thirdCluster.armorDamage());
         assertEquals(7, thirdCluster.armorBefore());
         assertEquals(5, thirdCluster.armorAfter());
+    }
+
+    @Test
+    void mapsVehicleDamageAcrossFrontSidesRearAndTurretLocations() {
+        Entity target = mock(Tank.class);
+        String[] names = { "None", "Front", "Right", "Left", "Rear", "Turret" };
+        String[] abbreviations = { "-", "FR", "RS", "LS", "RR", "TU" };
+        int[] armor = { 0, 7, 7, 7, 3, 1 };
+        int[] internal = { 0, 10, 10, 10, 10, 8 };
+        int[] originalArmor = { 0, 10, 10, 10, 10, 10 };
+        int[] originalInternal = { 0, 12, 12, 12, 12, 10 };
+        mockLocationState(target, 2, "Vehicle", names, abbreviations, armor, internal, originalArmor,
+              originalInternal);
+
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "PPC", 2);
+        reports.add(reportWithText(6065, "Vehicle takes 3 damage to Front"));
+        reports.add(reportWithText(6085, "7 Armor remaining"));
+        reports.add(reportWithText(6065, "Vehicle takes 2 damage to Right Side"));
+        reports.add(reportWithText(6085, "7 Armor remaining"));
+        reports.add(reportWithText(6065, "Vehicle takes 1 damage to Left Side"));
+        reports.add(reportWithText(6085, "7 Armor remaining"));
+        reports.add(reportWithText(6065, "Vehicle takes 7 damage to Rear"));
+        reports.add(reportWithText(6085, "3 Armor remaining"));
+        reports.add(reportWithText(6065, "Vehicle takes 9 damage to Turret"));
+        reports.add(reportWithText(6085, "1 Armor remaining"));
+        reports.add(reportWithText(6070, "2 internal damage to Turret"));
+        reports.add(reportWithText(6080, "8 Internal Structure remaining"));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+
+        assertEquals(1, steps.size());
+        List<DiceRevealStep.DamageLocationChange> changes = steps.getFirst().damageChanges();
+        assertEquals(List.of("Front", "Right", "Left", "Rear", "Turret", "Turret"),
+              changes.stream().map(DiceRevealStep.DamageLocationChange::locationName).toList());
+        assertEquals(List.of(Tank.LOC_FRONT, Tank.LOC_RIGHT, Tank.LOC_LEFT, Tank.LOC_REAR, Tank.LOC_TURRET,
+                    Tank.LOC_TURRET),
+              changes.stream().map(DiceRevealStep.DamageLocationChange::location).toList());
+        assertEquals(7, changes.get(0).armorAfter());
+        assertEquals(3, changes.get(3).armorAfter());
+        assertEquals(10, changes.getLast().internalBefore());
+        assertEquals(8, changes.getLast().internalAfter());
+        assertEquals(2, changes.getLast().internalDamage());
+    }
+
+    @Test
+    void mapsBattleArmorTrooperLocationsBeyondStandardMechIndices() {
+        Entity target = mock(BattleArmor.class);
+        String[] names = { "None", "Trooper 1", "Trooper 2", "Trooper 3" };
+        String[] abbreviations = { "-", "T1", "T2", "T3" };
+        int[] armor = { 0, 5, 3, 5 };
+        int[] internal = { 0, 1, 1, 1 };
+        int[] originalArmor = { 0, 5, 5, 5 };
+        int[] originalInternal = { 0, 1, 1, 1 };
+        mockLocationState(target, 2, "Battle Armor", names, abbreviations, armor, internal, originalArmor,
+              originalInternal);
+
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(reportWithText(6065, "Battle Armor takes 2 damage to Trooper 2"));
+        reports.add(reportWithText(6085, "3 Armor remaining"));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+
+        assertEquals(1, steps.size());
+        DiceRevealStep.DamageLocationChange change = steps.getFirst().damageChanges().getFirst();
+        assertEquals(2, change.location());
+        assertEquals("Trooper 2", change.locationName());
+        assertEquals(5, change.armorBefore());
+        assertEquals(3, change.armorAfter());
+    }
+
+    @Test
+    void choosesTheMostSpecificDualTurretLocationName() {
+        Entity target = mock(Tank.class);
+        String[] names = { "Body", "Front", "Right", "Left", "Rear", "Rear Turret", "Front Turret" };
+        String[] abbreviations = { "BD", "FR", "RS", "LS", "RR", "RT", "FT" };
+        int[] armor = { 0, 10, 10, 10, 10, 8, 4 };
+        int[] internal = { 0, 10, 10, 10, 10, 10, 10 };
+        int[] originalArmor = { 0, 10, 10, 10, 10, 10, 10 };
+        int[] originalInternal = { 0, 10, 10, 10, 10, 10, 10 };
+        mockLocationState(target, 2, "Dual Turret Tank", names, abbreviations, armor, internal, originalArmor,
+              originalInternal);
+
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(reportWithText(6065, "Dual Turret Tank takes 6 damage to Front Turret"));
+        reports.add(reportWithText(6085, "4 Armor remaining"));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+
+        assertEquals(1, steps.size());
+        DiceRevealStep.DamageLocationChange change = steps.getFirst().damageChanges().getFirst();
+        assertEquals(6, change.location());
+        assertEquals("Front Turret", change.locationName());
+        assertEquals(10, change.armorBefore());
+        assertEquals(4, change.armorAfter());
+    }
+
+    @Test
+    void mapsQuadLegLocationsByEntityNamesInsteadOfBipedLocationIndices() {
+        Entity target = mock(QuadMek.class);
+        String[] names = { "Head", "Center Torso", "Right Torso", "Left Torso",
+                           "Front Right Leg", "Front Left Leg", "Rear Right Leg", "Rear Left Leg" };
+        String[] abbreviations = { "HD", "CT", "RT", "LT", "FRL", "FLL", "RRL", "RLL" };
+        int[] armor = { 5, 10, 8, 8, 6, 6, 6, 6 };
+        int[] internal = { 3, 10, 8, 8, 6, 6, 6, 6 };
+        int[] originalArmor = { 5, 10, 8, 8, 8, 8, 8, 8 };
+        int[] originalInternal = { 3, 10, 8, 8, 6, 6, 6, 6 };
+        mockLocationState(target, 2, "Quad", names, abbreviations, armor, internal, originalArmor,
+              originalInternal);
+
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Autocannon", 2);
+        reports.add(reportWithText(6065, "Quad takes 2 damage to Front Left Leg"));
+        reports.add(reportWithText(6085, "6 Armor remaining"));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+
+        assertEquals(1, steps.size());
+        DiceRevealStep.DamageLocationChange change = steps.getFirst().damageChanges().getFirst();
+        assertEquals(5, change.location());
+        assertEquals("Front Left Leg", change.locationName());
+        assertEquals(8, change.armorBefore());
+        assertEquals(6, change.armorAfter());
     }
 
     @Test
@@ -356,6 +492,34 @@ class DiceRevealQueueControllerTest {
         when(target.getOArmor(0, true)).thenReturn(0);
         when(target.getOInternal(0)).thenReturn(10);
         return target;
+    }
+
+    private static void mockLocationState(Entity target,
+                                          int id,
+                                          String displayName,
+                                          String[] names,
+                                          String[] abbreviations,
+                                          int[] armor,
+                                          int[] internal,
+                                          int[] originalArmor,
+                                          int[] originalInternal) {
+        when(target.getId()).thenReturn(id);
+        when(target.getDisplayName()).thenReturn(displayName);
+        when(target.getShortName()).thenReturn(displayName);
+        when(target.locations()).thenReturn(names.length);
+        when(target.getLocationNames()).thenReturn(names);
+        when(target.getLocationAbbreviations()).thenReturn(abbreviations);
+        for (int location = 0; location < names.length; location++) {
+            when(target.getLocationName(location)).thenReturn(names[location]);
+            when(target.getLocationAbbr(location)).thenReturn(abbreviations[location]);
+            when(target.hasRearArmor(location)).thenReturn(false);
+            when(target.getArmor(location)).thenReturn(armor[location]);
+            when(target.getArmor(location, true)).thenReturn(0);
+            when(target.getInternal(location)).thenReturn(internal[location]);
+            when(target.getOArmor(location)).thenReturn(originalArmor[location]);
+            when(target.getOArmor(location, true)).thenReturn(0);
+            when(target.getOInternal(location)).thenReturn(originalInternal[location]);
+        }
     }
 
     private static void addWeaponAttack(List<Report> reports, String weapon, int targetId) {

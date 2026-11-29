@@ -39,7 +39,9 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Image;
+import java.awt.Point;
 import java.awt.Polygon;
+import java.awt.Shape;
 import java.util.Vector;
 import javax.swing.JComponent;
 
@@ -134,6 +136,16 @@ public class WarshipMapSet implements DisplayMapSet {
     @Override
     public Vector<BackGroundDrawer> getBackgroundDrawers() {
         return bgDrawers;
+    }
+
+    @Override
+    public Shape getArmorLocationShape(int location, boolean rear) {
+        return MapSetGeometry.shape(areas, location);
+    }
+
+    @Override
+    public Point getArmorValueAnchor(int location, boolean rear) {
+        return MapSetGeometry.anchor(vLabels, location);
     }
 
     @Override

@@ -40,6 +40,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Image;
+import java.awt.Point;
 import java.util.Vector;
 import javax.swing.JComponent;
 
@@ -124,6 +125,12 @@ public class BattleArmorMapSet implements DisplayMapSet {
     @Override
     public Vector<BackGroundDrawer> getBackgroundDrawers() {
         return bgDrawers;
+    }
+
+    @Override
+    public Point getArmorValueAnchor(int location, boolean rear) {
+        return location > 0 && location <= armorLabels.length && armorLabels[location - 1] != null
+              ? armorLabels[location - 1].getTextBaselineCenter() : null;
     }
 
     @Override
