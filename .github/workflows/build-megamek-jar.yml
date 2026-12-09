@@ -30,9 +30,9 @@ jobs:
           rootProject.name = 'mm-data'
           EOF
           cat > ../mm-data/build.gradle <<'EOF'
-          tasks.addRule("Pattern: any task") { String taskName ->
-              tasks.register(taskName)
-          }
+          tasks.addRule("Stub tasks") { String name -> tasks.register(name) }
+          tasks.register('unitFilesZip')
+          tasks.register('ratZip')
           EOF
 
       - name: Test Dice Reveal and build MegaMek JAR
