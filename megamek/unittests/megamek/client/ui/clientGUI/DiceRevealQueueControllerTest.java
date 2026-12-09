@@ -72,6 +72,35 @@ class DiceRevealQueueControllerTest {
     }
 
     @Test
+    void reconstructsFallbackBaselineOnceBeforeAdvancingThroughRollover() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 0, 10);
+        when(target.getInternal(0)).thenReturn(5);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(damageReport(6065, 5, "CT"));
+        reports.add(armorRemainingReport(5));
+        addWeaponAttack(reports, "PPC", 2);
+        reports.add(damageReport(6065, 8, "CT"));
+        reports.add(new Report(6090));
+        reports.add(reportWithText(6100, "7 Internal Structure remaining"));
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(damageReport(6070, 2, "CT"));
+        reports.add(reportWithText(6100, "5 Internal Structure remaining"));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+        assertEquals(10, steps.get(0).beforeAttack().getFirst().armor());
+        assertEquals(5, steps.get(1).beforeAttack().getFirst().armor());
+        var rollover = steps.get(1).damageChanges().getFirst();
+        assertEquals(5, rollover.armorDamage());
+        assertEquals(3, rollover.internalDamage());
+        assertEquals(10, rollover.internalBefore());
+        assertEquals(7, rollover.internalAfter());
+        assertEquals(5, steps.get(2).afterAttack().getFirst().internal());
+    }
+
+    @Test
     void assignsSecondaryEventsToTheirOwnSubjectsAndAppliesFallDamage() {
         Entity target = mockTarget(2, "Target", "Center Torso", "CT", 8, 10);
         Entity falling = mockTarget(3, "Falling", "Center Torso", "CT", 6, 10);
