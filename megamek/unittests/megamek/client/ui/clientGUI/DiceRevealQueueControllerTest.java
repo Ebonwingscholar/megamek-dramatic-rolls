@@ -25,6 +25,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Vector;
 
 import megamek.common.Report;
 import megamek.common.battleArmor.BattleArmor;
@@ -35,6 +36,71 @@ import megamek.common.units.Tank;
 import org.junit.jupiter.api.Test;
 
 class DiceRevealQueueControllerTest {
+
+    @Test
+    void advancesFromDetachedPhaseBaselineThroughRolloverAndRepeatedHits() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        when(game.getEntitiesVector()).thenReturn(new Vector<>(List.of(target)));
+        var baseline = DiceRevealQueueController.capturePhaseStart(game);
+        when(target.getArmor(0)).thenReturn(0);
+        when(target.getInternal(0)).thenReturn(5);
+
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "PPC", 2);
+        reports.add(damageReport(6065, 8, "CT"));
+        reports.add(new Report(6090));
+        reports.add(reportWithText(6100, "7 Internal Structure remaining"));
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(damageReport(6070, 2, "CT"));
+        reports.add(reportWithText(6100, "5 Internal Structure remaining"));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game, baseline);
+        var first = steps.getFirst().damageChanges().getFirst();
+        var second = steps.getLast().damageChanges().getFirst();
+        assertEquals(5, first.armorBefore());
+        assertEquals(0, first.armorAfter());
+        assertEquals(5, first.armorDamage());
+        assertEquals(10, first.internalBefore());
+        assertEquals(7, first.internalAfter());
+        assertEquals(3, first.internalDamage());
+        assertEquals(7, second.internalBefore());
+        assertEquals(5, second.internalAfter());
+        assertEquals(steps.getFirst().afterAttack(), steps.getLast().beforeAttack());
+        assertEquals(steps, DiceRevealQueueController.extractSteps(reports, game, baseline));
+    }
+
+    @Test
+    void assignsSecondaryEventsToTheirOwnSubjectsAndAppliesFallDamage() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 8, 10);
+        Entity falling = mockTarget(3, "Falling", "Center Torso", "CT", 6, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        when(game.getEntity(3)).thenReturn(falling);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        Report psr = reportWithText(2180, "Falling must make a piloting skill check.");
+        psr.subject = 3;
+        Report roll = reportWithText(2185, "Needs 5, rolls <span title='rolls: 2, 2'>4</span>: falls.");
+        roll.subject = 3;
+        Report fall = reportWithText(2310, "Falling falls on its side, suffering 4 damage.");
+        fall.subject = 3;
+        Report damage = reportWithText(6065, "Falling takes 4 damage to CT.");
+        damage.subject = 3;
+        reports.addAll(List.of(psr, roll, fall, damage, armorRemainingReport(6)));
+
+        List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
+        assertEquals(3, steps.size());
+        assertEquals(3, steps.get(1).attackerUnitId());
+        assertEquals(3, steps.get(1).targetUnitId());
+        assertEquals(5, steps.get(1).targetNumber());
+        assertEquals(10, steps.get(1).beforeAttack().getFirst().armor());
+        assertEquals(3, steps.get(2).targetUnitId());
+        assertEquals(10, steps.get(2).beforeAttack().getFirst().armor());
+        assertEquals(6, steps.get(2).afterAttack().getFirst().armor());
+        assertTrue(steps.getFirst().damageChanges().isEmpty());
+    }
 
     @Test
     void parsesMultipleDamageLocationsAndReconstructsEachAttackBackward() {
@@ -318,7 +384,7 @@ class DiceRevealQueueControllerTest {
 
         List<DiceRevealStep> steps = DiceRevealQueueController.extractSteps(reports, game);
         assertEquals(2, steps.size());
-        assertEquals("Archer ARC-2W hits Centurion CN9-K #2 with a LRM 20",
+        assertEquals("Archer ARC-2W hits Centurion CN9-K #2 with LRM 20",
               steps.getFirst().combatHeadline());
         assertEquals("Cluster result: 12 missile(s) hit (roll 8)", steps.getFirst().clusterResultLine());
         assertEquals("", steps.getLast().clusterResultLine());
@@ -554,6 +620,7 @@ class DiceRevealQueueControllerTest {
     private static Report reportWithText(int messageId, String text) {
         Report report = mock(Report.class);
         report.messageId = messageId;
+        report.subject = Entity.NONE;
         when(report.text()).thenReturn(text);
         return report;
     }

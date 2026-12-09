@@ -86,6 +86,9 @@ public final class DiceRevealQueueController {
     private DiceRevealDialog dialog;
     private int trackedRound = -1;
     private int trackedReportCount;
+    private Map<Integer, TargetDamageState> phaseStart = Map.of();
+    private int displayedSteps;
+    private int totalSteps;
 
     public DiceRevealQueueController(ClientGUI clientGUI) {
         this.clientGUI = clientGUI;
@@ -109,12 +112,13 @@ public final class DiceRevealQueueController {
         if (isCombatPhase(previousPhase) && GUIPreferences.getInstance()
               .getBoolean(GUIPreferences.ADVANCED_DICE_REVEAL_ENABLED)) {
             List<Report> newReports = roundReports.subList(Math.min(trackedReportCount, reportCount), reportCount);
-            List<DiceRevealStep> newSteps = extractSteps(newReports, game);
+            List<DiceRevealStep> newSteps = extractSteps(newReports, game, phaseStart);
             if (!newSteps.isEmpty()) {
                 SwingUtilities.invokeLater(() -> enqueue(newSteps, game));
             }
         }
         trackedReportCount = reportCount;
+        phaseStart = isCombatPhase(game.getPhase()) ? capturePhaseStart(game) : Map.of();
     }
 
     public void dispose() {
@@ -140,6 +144,7 @@ public final class DiceRevealQueueController {
             return;
         }
         steps.addAll(newSteps);
+        totalSteps += newSteps.size();
         if (dialog == null || !dialog.isDisplayable()) {
             dialog = new DiceRevealDialog(clientGUI, game, this::advance, this::skipAll);
         }
@@ -156,9 +161,11 @@ public final class DiceRevealQueueController {
                 dialog.dispose();
                 dialog = null;
             }
+            displayedSteps = 0;
+            totalSteps = 0;
             return;
         }
-        dialog.showStep(next);
+        dialog.showStep(next, ++displayedSteps, totalSteps);
     }
 
     private void advance() {
@@ -167,6 +174,8 @@ public final class DiceRevealQueueController {
 
     private void skipAll() {
         steps.clear();
+        displayedSteps = 0;
+        totalSteps = 0;
         if (dialog != null) {
             dialog.dispose();
             dialog = null;
@@ -174,6 +183,19 @@ public final class DiceRevealQueueController {
     }
 
     static List<DiceRevealStep> extractSteps(List<Report> reports, Game game) {
+        return extractSteps(reports, game, Map.of());
+    }
+
+    static Map<Integer, TargetDamageState> capturePhaseStart(Game game) {
+        Map<Integer, TargetDamageState> snapshot = new HashMap<>();
+        for (Entity entity : game.getEntitiesVector()) {
+            snapshot.put(entity.getId(), new TargetDamageState(entity));
+        }
+        return snapshot;
+    }
+
+    static List<DiceRevealStep> extractSteps(List<Report> reports, Game game,
+                                              Map<Integer, TargetDamageState> baseline) {
         List<DiceRevealStep> result = new ArrayList<>();
         Entity attacker = null;
 
@@ -183,7 +205,7 @@ public final class DiceRevealQueueController {
                   || report.messageId == 4005) {
                 String headerText = report.text();
                 int attackerId = findEntityId(headerText);
-                attacker = game.getEntity(attackerId >= 0 ? attackerId : report.subject);
+                attacker = findEntity(game, attackerId >= 0 ? attackerId : report.subject);
             }
             if (PHYSICAL_ACTION_MESSAGES.contains(report.messageId)) {
                 int end = findAttackEnd(reports, i);
@@ -196,7 +218,7 @@ public final class DiceRevealQueueController {
                     if (targetId < 0) {
                         targetId = findTargetByDisplayName(game, report.text());
                     }
-                    Entity target = game.getEntity(targetId);
+                    Entity target = findEntity(game, targetId);
                     if (target != null && targetMatcher.find() && rollMatcher.find()) {
                         result.add(createStep(attacker, target,
                               extractActionName(report.text()),
@@ -209,8 +231,8 @@ public final class DiceRevealQueueController {
                 }
                 if (!addedAttack) {
                     String attackText = summarizeReports(reports, i, end);
-                    result.add(createEventStep(attacker, null, DiceRevealStep.EventType.PHYSICAL,
-                          attackText, findRoll(reports, i, Math.min(end, i + 2))));
+                    result.add(createEventStep(attacker, DiceRevealStep.EventType.PHYSICAL,
+                          attackText, findRoll(reports, i, Math.min(end, i + 2)), List.of()));
                 }
                 appendSecondaryEvents(result, reports, i, end, game, attacker, true);
                 i = end - 1;
@@ -219,7 +241,7 @@ public final class DiceRevealQueueController {
             if (report.messageId != 3115 && report.messageId != 3116) {
                 DiceRevealStep.EventType eventType = eventType(report);
                 if (eventType != null) {
-                    int next = appendStandaloneEvent(result, reports, i, game, attacker, eventType);
+                    int next = appendStandaloneEvent(result, reports, i, game, eventType);
                     i = next - 1;
                 }
                 continue;
@@ -229,7 +251,7 @@ public final class DiceRevealQueueController {
 
             String weaponText = report.text();
             int targetId = findEntityId(weaponText);
-            Entity target = game.getEntity(targetId);
+            Entity target = findEntity(game, targetId);
             if (target != null) {
                 Report targetNumberReport = findReport(reports, i, end, 3150);
                 Report diceReport = findReport(reports, i, end, 3155);
@@ -249,7 +271,7 @@ public final class DiceRevealQueueController {
             appendSecondaryEvents(result, reports, i, end, game, attacker, false);
             i = end - 1;
         }
-        reconstructDamageChanges(result, game);
+        reconstructDamageChanges(result, game, baseline);
         return result;
     }
 
@@ -270,8 +292,16 @@ public final class DiceRevealQueueController {
         boolean hit = !renderedOutcome.contains("class='miss'")
               && (renderedOutcome.contains("class='success'") || die1 + die2 >= targetNumber);
         String clusterSummary = extractClusterSummary(reports, diceIndex + 1, end);
+        int damageEnd = diceIndex + 1;
+        while (damageEnd < end) {
+            DiceRevealStep.EventType type = eventType(reports.get(damageEnd));
+            if (type != null && type != DiceRevealStep.EventType.CRITICAL) {
+                break;
+            }
+            damageEnd++;
+        }
         List<DiceRevealStep.DamageLocationChange> damageChanges = collectDamageDetails(target, reports,
-              diceIndex + 1, end);
+              diceIndex + 1, damageEnd);
         List<String> hitLocations = hit
               ? damageChanges.stream().map(DiceRevealStep.DamageLocationChange::locationName).distinct().toList()
               : List.of();
@@ -318,15 +348,25 @@ public final class DiceRevealQueueController {
                 StringBuilder eventText = new StringBuilder(cleanEventText(report.text()));
                 RollValues roll = findRoll(reports, i, i + 1);
                 int next = i + 1;
-                while (shouldCombine(type) && next < end && eventType(reports.get(next)) == type) {
+                Entity subject = resolveSubject(game, report, findEntity(game, primaryTargetId));
+                while (shouldCombine(type) && next < end && eventType(reports.get(next)) == type
+                      && sameSubject(reports.get(next), subject)) {
                     eventText.append("; ").append(cleanEventText(reports.get(next).text()));
                     if (roll == null) {
                         roll = findRoll(reports, next, next + 1);
                     }
                     next++;
                 }
-                Entity subject = game.getEntity(report.subject);
-                steps.add(createEventStep(attacker, subject, type, eventText.toString(), roll));
+                boolean damageEvent = type == DiceRevealStep.EventType.FALL
+                      || (type == DiceRevealStep.EventType.PHYSICAL && isDamageReport(report.messageId));
+                if (damageEvent) {
+                    while (next < end && eventType(reports.get(next)) == null) {
+                        next++;
+                    }
+                }
+                List<DiceRevealStep.DamageLocationChange> damage = subject == null || !damageEvent
+                      ? List.of() : collectDamageDetails(subject, reports, i, next);
+                steps.add(createEventStep(subject, type, eventText.toString(), roll, damage));
                 i = next - 1;
             }
         }
@@ -336,11 +376,11 @@ public final class DiceRevealQueueController {
                                              List<Report> reports,
                                              int start,
                                              Game game,
-                                             Entity attacker,
                                              DiceRevealStep.EventType type) {
         StringBuilder text = new StringBuilder();
         RollValues roll = null;
         int next = start;
+        Entity subject = resolveSubject(game, reports.get(start), null);
         do {
             Report report = reports.get(next);
             if (!text.isEmpty()) {
@@ -351,36 +391,63 @@ public final class DiceRevealQueueController {
                 roll = findRoll(reports, next, next + 1);
             }
             next++;
-        } while (shouldCombine(type) && next < reports.size() && eventType(reports.get(next)) == type);
-        Entity subject = game.getEntity(reports.get(start).subject);
-        steps.add(createEventStep(attacker, subject, type, text.toString(), roll));
+        } while (shouldCombine(type) && next < reports.size() && eventType(reports.get(next)) == type
+              && sameSubject(reports.get(next), subject));
+        int damageStart = next;
+        if (type == DiceRevealStep.EventType.FALL) {
+            while (next < reports.size() && eventType(reports.get(next)) == null
+                  && findAttackEnd(reports, next - 1) != next) {
+                next++;
+            }
+        }
+        List<DiceRevealStep.DamageLocationChange> damage = subject == null || type != DiceRevealStep.EventType.FALL
+              ? List.of() : collectDamageDetails(subject, reports, damageStart, next);
+        steps.add(createEventStep(subject, type, text.toString(), roll, damage));
         return next;
+    }
+
+    private static Entity resolveSubject(Game game, Report report, Entity fallback) {
+        Entity subject = findEntity(game, report.subject);
+        if (subject == null) {
+            subject = findEntity(game, findEntityId(report.text()));
+        }
+        return subject == null ? fallback : subject;
+    }
+
+    private static Entity findEntity(Game game, int id) {
+        Entity entity = game.getEntity(id);
+        return entity == null ? game.getEntityFromAllSources(id) : entity;
+    }
+
+    private static boolean sameSubject(Report report, Entity subject) {
+        return report.subject == Entity.NONE || subject == null || report.subject == subject.getId();
     }
 
     private static boolean shouldCombine(DiceRevealStep.EventType type) {
         return type == DiceRevealStep.EventType.CRITICAL || type == DiceRevealStep.EventType.PSR;
     }
 
-    private static DiceRevealStep createEventStep(Entity attacker,
-                                                   Entity subject,
+    private static DiceRevealStep createEventStep(Entity subject,
                                                    DiceRevealStep.EventType type,
                                                    String text,
-                                                   RollValues roll) {
+                                                   RollValues roll,
+                                                   List<DiceRevealStep.DamageLocationChange> damage) {
         String label = type.label();
+        Matcher target = TARGET_NUMBER.matcher(text);
         return new DiceRevealStep(
-              attacker == null ? "" : attacker.getDisplayName(),
-              attacker == null ? Entity.NONE : attacker.getId(),
+              subject == null ? "" : subject.getDisplayName(),
+              subject == null ? Entity.NONE : subject.getId(),
               label,
-              0,
+              target.find() ? Integer.parseInt(target.group(1)) : 0,
               roll == null ? 0 : roll.die1(),
               roll == null ? 0 : roll.die2(),
               text.toLowerCase(Locale.ROOT).contains("success"),
               subject == null ? "" : subject.getDisplayName(),
               "",
               subject == null ? Entity.NONE : subject.getId(),
-              List.of(),
+              damage.stream().map(DiceRevealStep.DamageLocationChange::locationName).distinct().toList(),
               text,
-              List.of(),
+              damage,
               List.of(),
               List.of(),
               DiceRevealStep.Kind.EVENT,
@@ -539,6 +606,10 @@ public final class DiceRevealQueueController {
             Report report = reports.get(i);
             String text = stripHtml(report.text()).replace("&nbsp;", " ");
             if (isDamageReport(report.messageId)) {
+                if (report.subject != Entity.NONE && report.subject != target.getId()) {
+                    current = null;
+                    continue;
+                }
                 int location = findLocation(target, text);
                 if (location == Entity.LOC_NONE) {
                     current = null;
@@ -690,35 +761,85 @@ public final class DiceRevealQueueController {
         return String.join(", ", summary);
     }
 
-    private static void reconstructDamageChanges(List<DiceRevealStep> steps, Game game) {
+    private static void reconstructDamageChanges(List<DiceRevealStep> steps, Game game,
+                                                  Map<Integer, TargetDamageState> baseline) {
         Map<Integer, TargetDamageState> states = new HashMap<>();
-        for (int stepIndex = steps.size() - 1; stepIndex >= 0; stepIndex--) {
-            DiceRevealStep step = steps.get(stepIndex);
-            Entity target = game.getEntity(step.targetUnitId());
-            if (target == null) {
+        for (DiceRevealStep step : steps) {
+            Entity target = findEntity(game, step.targetUnitId());
+            if (target != null) {
+                states.computeIfAbsent(target.getId(), ignored -> baseline.containsKey(target.getId())
+                      ? new TargetDamageState(baseline.get(target.getId())) : new TargetDamageState(target));
+            }
+        }
+        // When the phase was already resolved before the controller was installed, seed one
+        // baseline per location from the final values and the reported phase totals.
+        for (DiceRevealStep step : steps) {
+            TargetDamageState state = states.get(step.targetUnitId());
+            if (state == null || baseline.containsKey(step.targetUnitId())) {
                 continue;
             }
-
-            TargetDamageState state = states.computeIfAbsent(target.getId(), ignored -> new TargetDamageState(target));
-            List<DiceRevealStep.LocationState> afterAttack = state.snapshot();
-            List<DiceRevealStep.DamageLocationChange> reconstructed = new ArrayList<>(
-                  java.util.Collections.nCopies(step.damageChanges().size(), null));
-            for (int changeIndex = step.damageChanges().size() - 1; changeIndex >= 0; changeIndex--) {
-                DiceRevealStep.DamageLocationChange change = step.damageChanges().get(changeIndex);
+            for (DiceRevealStep.DamageLocationChange change : step.damageChanges()) {
+                state.setArmor(change.location(), change.rear(),
+                      Math.min(state.originalArmor(change.location(), change.rear()),
+                            Math.max(0, state.armor(change.location(), change.rear())) + change.armorDamage()));
+                state.setInternal(change.location(),
+                      Math.min(state.originalInternal(change.location()),
+                            Math.max(0, state.internal(change.location())) + change.internalDamage()));
+            }
+        }
+        Map<Integer, TargetDamageState> fallbackArmor = new HashMap<>();
+        states.forEach((id, state) -> {
+            if (!baseline.containsKey(id)) {
+                fallbackArmor.put(id, new TargetDamageState(state));
+            }
+        });
+        for (DiceRevealStep step : steps) {
+            TargetDamageState state = states.get(step.targetUnitId());
+            TargetDamageState armorState = fallbackArmor.get(step.targetUnitId());
+            if (armorState == null) {
+                continue;
+            }
+            for (DiceRevealStep.DamageLocationChange change : step.damageChanges()) {
+                int armorBefore = Math.max(0, armorState.armor(change.location(), change.rear()));
                 int armorAfter = change.armorAfter() != UNKNOWN_DAMAGE_STATE
-                      ? change.armorAfter() : state.armor(change.location(), change.rear());
-                int internalAfter = change.internalAfter() != UNKNOWN_DAMAGE_STATE
-                      ? change.internalAfter() : state.internal(change.location());
-                int armorBefore = Math.min(state.originalArmor(change.location(), change.rear()),
-                      Math.max(0, armorAfter) + change.armorDamage());
-                int internalBefore = Math.min(state.originalInternal(change.location()),
-                      Math.max(0, internalAfter) + change.internalDamage());
+                      ? Math.min(armorBefore, change.armorAfter())
+                      : Math.max(0, armorBefore - change.armorDamage());
+                armorState.setArmor(change.location(), change.rear(), armorAfter);
+                int rollover = armorAfter == 0
+                      ? Math.max(0, change.armorDamage() - armorBefore) : 0;
+                state.setInternal(change.location(), Math.min(state.originalInternal(change.location()),
+                      Math.max(0, state.internal(change.location())) + rollover));
+            }
+        }
+        for (int stepIndex = 0; stepIndex < steps.size(); stepIndex++) {
+            DiceRevealStep step = steps.get(stepIndex);
+            TargetDamageState state = states.get(step.targetUnitId());
+            if (state == null) {
+                continue;
+            }
+            List<DiceRevealStep.LocationState> beforeAttack = state.snapshot();
+            List<DiceRevealStep.DamageLocationChange> reconstructed = new ArrayList<>();
+            for (DiceRevealStep.DamageLocationChange change : step.damageChanges()) {
+                int armorBefore = state.armor(change.location(), change.rear());
+                int internalBefore = state.internal(change.location());
+                int armorAfter = change.armorDamage() == 0 && change.armorAfter() == UNKNOWN_DAMAGE_STATE
+                      ? armorBefore : change.armorAfter() != UNKNOWN_DAMAGE_STATE
+                      ? Math.min(Math.max(0, armorBefore), change.armorAfter())
+                      : Math.max(0, armorBefore - change.armorDamage());
+                int rollover = armorAfter == 0
+                      ? Math.max(0, change.armorDamage() - Math.max(0, armorBefore)) : 0;
+                int internalDamage = change.internalDamage() + rollover;
+                int internalAfter = internalDamage == 0 && change.internalAfter() == UNKNOWN_DAMAGE_STATE
+                      ? internalBefore : change.internalAfter() != UNKNOWN_DAMAGE_STATE
+                      ? Math.min(Math.max(0, internalBefore), change.internalAfter())
+                      : Math.max(0, internalBefore - internalDamage);
                 boolean destroyed = change.destroyed() && (armorAfter == 0 || internalAfter == 0);
-                state.setArmor(change.location(), change.rear(), armorBefore);
-                state.setInternal(change.location(), internalBefore);
-                reconstructed.set(changeIndex, new DiceRevealStep.DamageLocationChange(
+                state.setArmor(change.location(), change.rear(), armorAfter);
+                state.setInternal(change.location(), internalAfter);
+                reconstructed.add(new DiceRevealStep.DamageLocationChange(
                       change.location(), change.locationName(), change.rear(),
-                      change.armorDamage(), change.internalDamage(), change.critical(), destroyed,
+                      Math.max(0, armorBefore - armorAfter), Math.max(0, internalBefore - internalAfter),
+                      change.critical(), destroyed,
                       armorBefore, armorAfter, internalBefore, internalAfter));
             }
             List<DiceRevealStep.DamageLocationChange> reconstructedChanges = List.copyOf(reconstructed);
@@ -726,7 +847,7 @@ public final class DiceRevealQueueController {
                   step.targetNumber(), step.die1(), step.die2(), step.hit(), step.targetName(), step.clusterSummary(),
                   step.targetUnitId(), step.hitLocations(), damageSummary(reconstructedChanges, step.hitLocations()),
                   reconstructedChanges,
-                  state.snapshot(), afterAttack,
+                  beforeAttack, state.snapshot(),
                   step.kind(), step.eventLabel(), step.eventText()));
         }
     }
@@ -750,7 +871,7 @@ public final class DiceRevealQueueController {
         }
     }
 
-    private static final class TargetDamageState {
+    static final class TargetDamageState {
         private final int[] armor;
         private final int[] rearArmor;
         private final int[] internal;
@@ -774,6 +895,15 @@ public final class DiceRevealQueueController {
                 originalRearArmor[location] = Math.max(0, target.getOArmor(location, true));
                 originalInternal[location] = Math.max(0, target.getOInternal(location));
             }
+        }
+
+        private TargetDamageState(TargetDamageState source) {
+            armor = source.armor.clone();
+            rearArmor = source.rearArmor.clone();
+            internal = source.internal.clone();
+            originalArmor = source.originalArmor.clone();
+            originalRearArmor = source.originalRearArmor.clone();
+            originalInternal = source.originalInternal.clone();
         }
 
         private int armor(int location, boolean rear) {
