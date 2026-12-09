@@ -20,9 +20,13 @@ package megamek.client.ui.clientGUI;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.GraphicsEnvironment;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
@@ -30,16 +34,179 @@ import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
+import javax.swing.JButton;
+import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
 
+import megamek.client.ui.Messages;
 import megamek.common.Report;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.game.Game;
+import megamek.common.options.GameOptions;
 import megamek.common.units.Entity;
 import megamek.common.units.QuadMek;
 import megamek.common.units.Tank;
 import org.junit.jupiter.api.Test;
 
 class DiceRevealQueueControllerTest {
+
+    @Test
+    void advancesSubstepsInPlaceAndAppendsOnlyLandedResults() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless(), "Dice Reveal dialog needs a display");
+        SwingUtilities.invokeAndWait(() -> {
+            ClientGUI clientGUI = mock(ClientGUI.class);
+            Game game = mock(Game.class);
+            when(game.getOptions()).thenReturn(mock(GameOptions.class));
+            int[] advances = { 0 };
+            DiceRevealDialog dialog = new DiceRevealDialog(clientGUI, game, () -> advances[0]++, () -> { });
+            try {
+                DiceRevealStep attack = new DiceRevealStep("Attacker", 1, "Laser", 5, 4, 3, true,
+                      "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                      DiceRevealStep.Kind.ATTACK, "", "");
+                DiceRevealStep text = new DiceRevealStep("Target", 2, "[CRIT]", 0, 0, 0, false,
+                      "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                      DiceRevealStep.Kind.EVENT, "[CRIT]", "Critical hit");
+                DiceRevealStep roll = new DiceRevealStep("Target", 2, "[PSR]", 5, 2, 2, false,
+                      "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                      DiceRevealStep.Kind.EVENT, "[PSR]", "Piloting check failed");
+                dialog.showCard(List.of(attack, text, roll), 1, 1);
+                JButton next = findComponent(dialog, JButton.class, Messages.getString("DiceRevealDialog.nextButton"));
+                JTextArea details = findComponent(dialog, JTextArea.class, null);
+                next.doClick();
+                assertEquals("", details.getText());
+                next.doClick();
+                assertEquals("Critical hit", details.getText());
+                next.doClick();
+                assertEquals("Critical hit", details.getText());
+                next.doClick();
+                assertEquals("Critical hit\nPiloting check failed", details.getText());
+                assertEquals(0, advances[0]);
+                next.doClick();
+                assertEquals(1, advances[0]);
+            } finally {
+                dialog.dispose();
+            }
+        });
+    }
+
+    private static <T extends Component> T findComponent(Container root, Class<T> type, String buttonText) {
+        for (Component component : root.getComponents()) {
+            if (type.isInstance(component)
+                  && (buttonText == null || component instanceof JButton button && buttonText.equals(button.getText()))) {
+                return type.cast(component);
+            }
+            if (component instanceof Container container) {
+                T result = findComponent(container, type, buttonText);
+                if (result != null) {
+                    return result;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Test
+    void groupsAttackSubstepsInReportOrderAndAppliesDamageOnce() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "LRM", 2);
+        reports.add(reportWithText(3325, "5 missiles hit, cluster roll <span title='rolls: 3, 4'>7</span>"));
+        reports.add(reportWithText(4135, "hits CT"));
+        reports.add(damageReport(6065, 5, "CT"));
+        reports.add(armorRemainingReport(5));
+        reports.add(reportWithText(6305, "Critical hit on CT"));
+        reports.add(reportWithText(6310, "Critical roll <span title='rolls: 2, 5'>7</span>"));
+        reports.add(reportWithText(2180, "Target must make a piloting skill check"));
+        reports.add(reportWithText(2185, "Needs 5, rolls <span title='rolls: 2, 2'>4</span>: falls"));
+        addWeaponAttack(reports, "Laser", 2);
+
+        List<List<DiceRevealStep>> cards = DiceRevealQueueController.extractCards(reports, game, java.util.Map.of());
+        assertEquals(2, cards.size());
+        List<DiceRevealStep> first = cards.getFirst();
+        assertEquals(8, first.size());
+        assertEquals(DiceRevealStep.Kind.ATTACK, first.getFirst().kind());
+        assertTrue(first.getFirst().damageChanges().isEmpty());
+        assertEquals(3, first.get(1).die1());
+        assertEquals(4, first.get(1).die2());
+        assertFalse(first.get(2).hasRoll());
+        assertEquals(5, first.get(3).damageChanges().getFirst().armorDamage());
+        assertEquals(10, first.get(3).beforeAttack().getFirst().armor());
+        assertEquals(5, first.get(3).afterAttack().getFirst().armor());
+        assertTrue(first.get(4).damageChanges().getFirst().critical());
+        assertEquals(first.get(3).afterAttack(), first.get(4).beforeAttack());
+        assertFalse(first.get(4).hasRoll());
+        assertEquals(2, first.get(5).die1());
+        assertEquals(5, first.get(5).die2());
+        assertFalse(first.get(6).hasRoll());
+        assertEquals(2, first.get(7).die1());
+        assertEquals(1, cards.getLast().size());
+    }
+
+    @Test
+    void keepsDifferentSubjectsAndFallDamageInTheirAttackCard() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 8, 10);
+        Entity other = mockTarget(3, "Other", "Center Torso", "CT", 6, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        when(game.getEntity(3)).thenReturn(other);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(reportWithText(2180, "<a href='#entity:3'>Other</a> must make a piloting check"));
+        reports.add(reportWithText(2185, "rolls <span title='rolls: 2, 2'>4</span>"));
+        reports.add(reportWithText(2310, "Other falls"));
+        reports.add(reportWithText(6065, "<a href='#entity:3'>Other</a> takes 4 damage to CT"));
+        reports.add(armorRemainingReport(6));
+
+        List<DiceRevealStep> card = DiceRevealQueueController.extractCards(reports, game, java.util.Map.of())
+              .getFirst();
+        assertEquals(5, card.size());
+        assertEquals(3, card.getLast().targetUnitId());
+        assertEquals(4, card.getLast().damageChanges().getFirst().armorDamage());
+        assertEquals(10, card.getLast().beforeAttack().getFirst().armor());
+        assertEquals(6, card.getLast().afterAttack().getFirst().armor());
+    }
+
+    @Test
+    void keepsLocationAndCriticalDamageInSequenceWithoutInventingDice() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(reportWithText(3310, "hits"));
+        reports.add(reportWithText(3405, "hits CT"));
+        reports.add(reportWithText(6065,
+              "<a href='#entity:2'>Target</a> takes 5 damage to CT, through armor critical"));
+        reports.add(armorRemainingReport(5));
+        reports.add(reportWithText(6315, "1 location"));
+
+        List<DiceRevealStep> card = DiceRevealQueueController.extractCards(reports, game, java.util.Map.of())
+              .getFirst();
+        assertEquals(4, card.size());
+        assertEquals("hits CT", card.get(1).eventText());
+        assertFalse(card.get(1).hasRoll());
+        assertTrue(card.get(2).eventText().contains("critical"));
+        assertTrue(card.get(2).damageChanges().getFirst().critical());
+        assertEquals(5, card.get(2).damageChanges().getFirst().armorDamage());
+        assertEquals("1 location", card.get(3).eventText());
+        assertFalse(card.get(3).hasRoll());
+    }
+
+    @Test
+    void secondaryMissDoesNotChangeAttackOutcome() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(reportWithText(3310, "<span class='success'>hits</span>"));
+        reports.add(reportWithText(2185, "<span class='miss'>fails</span>"));
+
+        assertTrue(DiceRevealQueueController.extractCards(reports, game, java.util.Map.of())
+              .getFirst().getFirst().hit());
+    }
 
     @Test
     void reconstructsDamageFromNetworkDeserializedReports() throws Exception {
