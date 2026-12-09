@@ -1,0 +1,46 @@
+name: Build MegaMek JAR
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Create minimal mm-data build
+        run: |
+          mkdir -p ../mm-data
+          cat > ../mm-data/settings.gradle <<'EOF'
+          rootProject.name = 'mm-data'
+          EOF
+          cat > ../mm-data/build.gradle <<'EOF'
+          tasks.addRule("Pattern: any task") { String taskName ->
+              tasks.register(taskName)
+          }
+          EOF
+
+      - name: Test Dice Reveal and build MegaMek JAR
+        run: ./gradlew :megamek:test --tests "*DiceReveal*" :megamek:jar
+
+      - name: Upload MegaMek JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: MegaMek-jar
+          path: megamek/build/libs/MegaMek.jar
+          if-no-files-found: error
