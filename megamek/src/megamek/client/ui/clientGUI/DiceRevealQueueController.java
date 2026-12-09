@@ -205,7 +205,7 @@ public final class DiceRevealQueueController {
                   || report.messageId == 4005) {
                 String headerText = report.text();
                 int attackerId = findEntityId(headerText);
-                attacker = findEntity(game, attackerId >= 0 ? attackerId : report.subject);
+                attacker = findEntity(game, attackerId >= 0 ? attackerId : reportSubject(report));
             }
             if (PHYSICAL_ACTION_MESSAGES.contains(report.messageId)) {
                 int end = findAttackEnd(reports, i);
@@ -340,7 +340,7 @@ public final class DiceRevealQueueController {
             Report report = reports.get(i);
             DiceRevealStep.EventType type = eventType(report);
             if (type == null && physicalAttack && isDamageReport(report.messageId)
-                  && attacker != null && report.subject == attacker.getId()
+                  && attacker != null && reportSubject(report) == attacker.getId()
                   && attacker.getId() != primaryTargetId) {
                 type = DiceRevealStep.EventType.PHYSICAL;
             }
@@ -407,11 +407,17 @@ public final class DiceRevealQueueController {
     }
 
     private static Entity resolveSubject(Game game, Report report, Entity fallback) {
-        Entity subject = findEntity(game, report.subject);
-        if (subject == null) {
-            subject = findEntity(game, findEntityId(report.text()));
-        }
+        Entity subject = findEntity(game, reportSubject(report));
         return subject == null ? fallback : subject;
+    }
+
+    private static int reportSubject(Report report) {
+        int linkedId = findEntityId(report.text());
+        if (linkedId >= 0) {
+            return linkedId;
+        }
+        // The server-only transient subject becomes zero after network deserialization.
+        return report.subject == 0 ? Entity.NONE : report.subject;
     }
 
     private static Entity findEntity(Game game, int id) {
@@ -420,7 +426,8 @@ public final class DiceRevealQueueController {
     }
 
     private static boolean sameSubject(Report report, Entity subject) {
-        return report.subject == Entity.NONE || subject == null || report.subject == subject.getId();
+        int subjectId = reportSubject(report);
+        return subjectId == Entity.NONE || subject == null || subjectId == subject.getId();
     }
 
     private static boolean shouldCombine(DiceRevealStep.EventType type) {
@@ -606,7 +613,8 @@ public final class DiceRevealQueueController {
             Report report = reports.get(i);
             String text = stripHtml(report.text()).replace("&nbsp;", " ");
             if (isDamageReport(report.messageId)) {
-                if (report.subject != Entity.NONE && report.subject != target.getId()) {
+                int subjectId = reportSubject(report);
+                if (subjectId != Entity.NONE && subjectId != target.getId()) {
                     current = null;
                     continue;
                 }

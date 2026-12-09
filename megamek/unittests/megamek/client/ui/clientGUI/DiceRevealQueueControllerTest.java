@@ -23,6 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
@@ -36,6 +40,51 @@ import megamek.common.units.Tank;
 import org.junit.jupiter.api.Test;
 
 class DiceRevealQueueControllerTest {
+
+    @Test
+    void reconstructsDamageFromNetworkDeserializedReports() throws Exception {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Medium Laser", 2);
+        Report damage = damageReport(6065, 5, "CT");
+        damage.subject = 2;
+        reports.add(damage);
+        reports.add(armorRemainingReport(5));
+
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ObjectOutputStream output = new ObjectOutputStream(bytes)) {
+            output.writeObject(reports);
+        }
+        List<Report> received;
+        try (ObjectInputStream input = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            @SuppressWarnings("unchecked")
+            List<Report> deserialized = (List<Report>) input.readObject();
+            received = deserialized;
+        }
+        assertEquals(0, received.get(3).subject);
+        DiceRevealStep step = DiceRevealQueueController.extractSteps(received, game).getFirst();
+        assertEquals(List.of("Center Torso"), step.hitLocations());
+        assertEquals(5, step.damageChanges().getFirst().armorDamage());
+        assertEquals(10, step.beforeAttack().getFirst().armor());
+        assertEquals(5, step.afterAttack().getFirst().armor());
+    }
+
+    @Test
+    void usesLinkedSubjectInsteadOfDeserializedZero() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 8, 10);
+        Entity other = mockTarget(3, "Other", "Center Torso", "CT", 8, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        when(game.getEntity(3)).thenReturn(other);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        Report damage = reportWithText(6065, "<a href='#entity:3'>Other</a> takes 2 damage to CT.");
+        damage.subject = 0;
+        reports.add(damage);
+        assertTrue(DiceRevealQueueController.extractSteps(reports, game).getFirst().damageChanges().isEmpty());
+    }
 
     @Test
     void advancesFromDetachedPhaseBaselineThroughRolloverAndRepeatedHits() {
