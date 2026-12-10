@@ -193,7 +193,8 @@ public final class DiceRevealDialog extends JDialog {
         progressLabel.setText(Messages.getString("DiceRevealDialog.progress", index, total));
         targetLabel.setText(eventStep ? step.eventLabel() + (hasTargetNumber(step)
               ? "  •  " + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()) : "")
-              : Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()));
+              : (step.eventLabel().equals("[PHYSICAL]") ? "[PHYSICAL]  •  " : "")
+                    + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()));
         boolean checkCard = isCheckCard();
         targetLabel.setOpaque(false);
         targetLabel.setBorder(null);
@@ -247,7 +248,18 @@ public final class DiceRevealDialog extends JDialog {
     private void showSubstep(DiceRevealStep step) {
         stopAnimation();
         currentStep = step;
-        if (step.hasRoll()) {
+        boolean animateRoll = step.hasRoll() && !locksWeaponDice(step);
+        if (locksWeaponDice(step)) {
+            DiceRevealStep attack = currentCard.getFirst();
+            firstDie.setFace(attack.die1());
+            secondDie.setFace(attack.die2());
+            dicePanel.setVisible(true);
+            firstDie.setVisible(true);
+            secondDie.setVisible(attack.hasSecondDie());
+            setDiceOutcome(attack.hit());
+            targetLabel.setText(Messages.getString("DiceRevealDialog.targetNumber", attack.targetNumber()));
+        }
+        if (animateRoll) {
             hitDiagram.clearLocations();
             setDiceOutcome(null);
             if (isCheckCard()) {
@@ -266,15 +278,18 @@ public final class DiceRevealDialog extends JDialog {
                       ? "  •  " + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()) : ""));
             } else {
                 targetLabel.setText(hasTargetNumber(step)
-                      ? step.eventLabel() + "  •  " + Messages.getString("DiceRevealDialog.targetNumber",
+                      ? (step.eventLabel().equals("[PHYSICAL]")
+                            && !currentCard.getFirst().eventLabel().equals("[PHYSICAL]")
+                                  ? "" : step.eventLabel() + "  •  ")
+                      + Messages.getString("DiceRevealDialog.targetNumber",
                       step.targetNumber())
                       : Messages.getString("DiceRevealDialog.targetNumber", currentCard.getFirst().targetNumber()));
             }
         }
         finalDie1 = step.die1();
         finalDie2 = step.die2();
-        landed = !step.hasRoll();
-        if (step.hasRoll()) {
+        landed = !animateRoll;
+        if (animateRoll) {
             dicePanel.setVisible(true);
             firstDie.setVisible(true);
             secondDie.setVisible(step.hasSecondDie());
@@ -283,7 +298,7 @@ public final class DiceRevealDialog extends JDialog {
             Entity target = game.getEntityFromAllSources(step.targetUnitId());
             hitDiagram.displayTarget(target, step, step.damageChanges(), true);
         }
-        if (step.hasRoll()) {
+        if (animateRoll) {
             firstDie.setFace(randomFace(0));
             secondDie.setFace(randomFace(firstDie.face()));
             instructionLabel.setText(Messages.getString("DiceRevealDialog.revealRoll"));
@@ -296,9 +311,19 @@ public final class DiceRevealDialog extends JDialog {
     }
 
     private void flushTextSubsteps() {
-        while (substepIndex + 1 < currentCard.size() && !currentCard.get(substepIndex + 1).hasRoll()) {
+        while (substepIndex + 1 < currentCard.size()
+              && (!currentCard.get(substepIndex + 1).hasRoll() || locksWeaponDice(currentCard.get(substepIndex + 1)))) {
             showSubstep(currentCard.get(++substepIndex));
         }
+    }
+
+    private boolean locksWeaponDice(DiceRevealStep step) {
+        DiceRevealStep attack = currentCard.getFirst();
+        String text = step.eventText().toLowerCase(Locale.ROOT);
+        return attack.kind() == DiceRevealStep.Kind.ATTACK && attack.eventLabel().isEmpty()
+              && (step.eventLabel().equals("[CRIT]") || step.eventLabel().equals("[DESTROYED]")
+                    || step.eventLabel().equals("[PHYSICAL]") && (!step.hasRoll()
+                          || !step.damageChanges().isEmpty() || text.contains("cluster")));
     }
 
     private void finishSubstep() {
@@ -830,7 +855,7 @@ public final class DiceRevealDialog extends JDialog {
             }
         }
 
-        private int face() {
+        int face() {
             return face;
         }
 

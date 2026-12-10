@@ -222,6 +222,10 @@ public final class DiceRevealQueueController {
     private static List<DiceRevealStep> extractSteps(List<Report> reports, Game game,
                                                      Map<Integer, TargetDamageState> baseline,
                                                      List<Integer> cardSizes) {
+        if (cardSizes != null) {
+            reports = reports.stream().filter(report -> report.messageId != 6072
+                  || !stripHtml(report.text()).toLowerCase(Locale.ROOT).contains("searchlight")).toList();
+        }
         List<DiceRevealStep> result = new ArrayList<>();
         Entity attacker = null;
         Entity checkSubject = null;
@@ -298,7 +302,7 @@ public final class DiceRevealQueueController {
                               Integer.parseInt(targetMatcher.group(1)),
                               Integer.parseInt(rollMatcher.group(1)),
                               rollMatcher.group(2) == null ? 0 : Integer.parseInt(rollMatcher.group(2)),
-                              reports, reports.indexOf(rollReport), end));
+                              reports, reports.indexOf(rollReport), end, true));
                         addedAttack = true;
                     }
                 }
@@ -349,7 +353,7 @@ public final class DiceRevealQueueController {
                               Integer.parseInt(targetMatcher.group(1)),
                               Integer.parseInt(rollMatcher.group(1)),
                               rollMatcher.group(2) == null ? 0 : Integer.parseInt(rollMatcher.group(2)),
-                              reports, diceReportIndex(reports, i, end), end));
+                              reports, diceReportIndex(reports, i, end), end, false));
                     }
                 }
             }
@@ -393,7 +397,8 @@ public final class DiceRevealQueueController {
                                              int die2,
                                              List<Report> reports,
                                              int diceIndex,
-                                             int end) {
+                                             int end,
+                                             boolean physical) {
         Boolean reportedHit = null;
         for (int i = diceIndex + 1; i < end; i++) {
             Report report = reports.get(i);
@@ -440,7 +445,7 @@ public final class DiceRevealQueueController {
               List.of(),
               List.of(),
               DiceRevealStep.Kind.ATTACK,
-              "",
+              physical ? DiceRevealStep.EventType.PHYSICAL.label() : "",
               "");
     }
 
@@ -468,7 +473,8 @@ public final class DiceRevealQueueController {
                 Entity subject = resolveSubject(game, report, context);
                 int next = i + 1;
                 while (next < end && !isDamageReport(reports.get(next).messageId)
-                      && eventType(reports.get(next)) == null && findRoll(reports, next, next + 1) == null
+                      && (eventType(reports.get(next)) == null || isSearchlightDestroyed(reports.get(next)))
+                      && findRoll(reports, next, next + 1) == null
                       && !isAttackDetail(reports.get(next).messageId)) {
                     next++;
                 }
@@ -490,6 +496,12 @@ public final class DiceRevealQueueController {
                     if (hasMeaningfulText(text) || roll != null) {
                         steps.add(createEventStep(subject, DiceRevealStep.EventType.PHYSICAL,
                               hasMeaningfulText(text) ? text : "", roll, List.of()));
+                    }
+                }
+                for (int j = i + 1; j < next; j++) {
+                    if (isSearchlightDestroyed(reports.get(j))) {
+                        steps.add(createEventStep(subject, DiceRevealStep.EventType.DESTROYED,
+                              cleanEventText(reports.get(j).text()), null, List.of()));
                     }
                 }
                 i = next - 1;
@@ -533,6 +545,10 @@ public final class DiceRevealQueueController {
 
     private static boolean hasMeaningfulText(String text) {
         return text.codePoints().anyMatch(Character::isLetterOrDigit);
+    }
+
+    private static boolean isSearchlightDestroyed(Report report) {
+        return report.messageId == 6071 && stripHtml(report.text()).toLowerCase(Locale.ROOT).contains("searchlight");
     }
 
     private static boolean isAttackDetail(int messageId) {
@@ -829,6 +845,9 @@ public final class DiceRevealQueueController {
         for (int i = start; i < end; i++) {
             Report report = reports.get(i);
             String text = stripHtml(report.text()).replace("&nbsp;", " ");
+            if (isSearchlightDestroyed(report)) {
+                continue;
+            }
             if (isDamageReport(report.messageId)) {
                 int subjectId = reportSubject(report);
                 if (subjectId != Entity.NONE && subjectId != target.getId()) {

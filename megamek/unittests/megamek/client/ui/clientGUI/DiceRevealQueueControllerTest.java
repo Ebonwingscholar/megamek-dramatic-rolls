@@ -230,6 +230,69 @@ class DiceRevealQueueControllerTest {
     }
 
     @Test
+    void weaponDiceRemainLockedDuringRolledDamageAndCriticalDetails() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless(), "Dice Reveal dialog needs a display");
+        SwingUtilities.invokeAndWait(() -> {
+            ClientGUI clientGUI = mock(ClientGUI.class);
+            Game game = mock(Game.class);
+            when(game.getOptions()).thenReturn(mock(GameOptions.class));
+            DiceRevealDialog dialog = new DiceRevealDialog(clientGUI, game, () -> { }, () -> { });
+            try {
+                for (boolean hit : List.of(true, false)) {
+                    DiceRevealStep attack = new DiceRevealStep("Attacker", 1, "LRM", 8, 4, 3, hit,
+                          "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                          DiceRevealStep.Kind.ATTACK, "", "");
+                    DiceRevealStep cluster = new DiceRevealStep("Target", 2, "[PHYSICAL]", 7, 6, 6, false,
+                          "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                          DiceRevealStep.Kind.EVENT, "[PHYSICAL]", "Cluster roll 12");
+                    DiceRevealStep crit = new DiceRevealStep("Target", 2, "[CRIT]", 0, 1, 1, false,
+                          "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                          DiceRevealStep.Kind.EVENT, "[CRIT]", "Critical roll 2");
+                    dialog.showCard(List.of(attack, cluster, crit), 1, 1);
+                    JButton next = findComponent(dialog, JButton.class, Messages.getString("DiceRevealDialog.nextButton"));
+                    DiceRevealDialog.DieView die = findComponent(dialog, DiceRevealDialog.DieView.class, null);
+                    next.doClick();
+                    assertEquals(4, die.face());
+                    assertEquals(hit, die.outcome());
+                    assertFalse(hasLabel(dialog, "[PHYSICAL]"));
+                    String details = findComponent(dialog, JTextArea.class, null).getText();
+                    assertTrue(details.contains("Cluster roll 12"));
+                    assertTrue(details.contains("Critical roll 2"));
+                }
+            } finally {
+                dialog.dispose();
+            }
+        });
+    }
+
+    @Test
+    void ignoresOnlySearchlightDestructionRollDuringAttack() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(damageReport(6065, 5, "CT"));
+        reports.add(reportWithText(6072, "Needs 7+ to destroy Searchlight, rolls <span title='rolls: 4, 4'>8</span>"));
+        reports.add(reportWithText(6071, "Searchlight destroyed!"));
+        reports.add(armorRemainingReport(5));
+        reports.add(reportWithText(6305, "Critical hit on CT"));
+        reports.add(reportWithText(6390, "*** Ammo EXPLODES! ***"));
+        reports.add(reportWithText(6025, "Pilot hit"));
+        reports.add(reportWithText(6072, "Needs 7+ to destroy Other equipment, rolls <span title='rolls: 2, 3'>5</span>"));
+        List<DiceRevealStep> card = DiceRevealQueueController.extractCards(reports, game, java.util.Map.of()).getFirst();
+        assertTrue(card.stream().noneMatch(step -> step.eventText().contains("destroy Searchlight")));
+        assertTrue(card.stream().anyMatch(step -> step.eventText().contains("Searchlight destroyed")));
+        assertTrue(card.stream().anyMatch(step -> step.damageChanges().stream().anyMatch(change -> change.armorDamage() == 5)));
+        assertTrue(card.stream().anyMatch(step -> step.damageChanges().stream()
+              .anyMatch(change -> change.armorAfter() == 5 && !change.destroyed())));
+        assertTrue(card.stream().anyMatch(step -> step.eventText().contains("Critical hit")));
+        assertTrue(card.stream().anyMatch(step -> step.eventText().contains("EXPLODES")));
+        assertTrue(card.stream().anyMatch(step -> step.eventText().contains("Pilot hit")));
+        assertTrue(card.stream().anyMatch(step -> step.eventText().contains("Other equipment") && step.hasRoll()));
+    }
+
+    @Test
     void negativeAndZeroTargetsKeepCriticalAndExplosionInAttackCard() {
         Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
         Game game = mock(Game.class);
@@ -974,6 +1037,7 @@ class DiceRevealQueueControllerTest {
 
         assertEquals(3, steps.size());
         assertEquals(DiceRevealStep.Kind.ATTACK, steps.get(0).kind());
+        assertEquals("[PHYSICAL]", steps.get(0).eventLabel());
         assertEquals("Punch (right)", steps.get(0).actionName());
         assertTrue(steps.get(0).hit());
         assertEquals(DiceRevealStep.EventType.PHYSICAL.label(), steps.get(1).eventLabel());
