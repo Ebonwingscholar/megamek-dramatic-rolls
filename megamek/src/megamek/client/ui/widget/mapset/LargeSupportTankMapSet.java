@@ -191,6 +191,12 @@ public class LargeSupportTankMapSet implements DisplayMapSet {
     }
 
     @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return location < 1 || location > 7 ? null : MapSetGeometry.labelAnchor(labels,
+              location + (internal ? 7 : 0));
+    }
+
+    @Override
     public void setEntity(Entity e) {
         LargeSupportTank t = (LargeSupportTank) e;
         int a;

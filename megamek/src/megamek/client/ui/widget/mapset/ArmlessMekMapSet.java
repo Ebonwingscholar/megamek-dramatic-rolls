@@ -40,6 +40,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Image;
+import java.awt.Point;
 import java.awt.Polygon;
 import java.util.Set;
 import java.util.Vector;
@@ -195,6 +196,12 @@ public class ArmlessMekMapSet implements DisplayMapSet {
     @Override
     public Vector<BackGroundDrawer> getBackgroundDrawers() {
         return bgDrawers;
+    }
+
+    @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(labels,
+              location + (internal ? INT_STRUCTURE_OFFSET : rear ? REAR_AREA_OFFSET : 0));
     }
 
     @Override

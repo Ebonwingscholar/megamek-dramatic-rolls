@@ -31,7 +31,7 @@ import java.awt.GridLayout;
 import java.awt.Image;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
-import java.awt.Rectangle;
+import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.Window;
@@ -49,7 +49,6 @@ import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -93,7 +92,7 @@ public final class DiceRevealDialog extends JDialog {
     private static final MMLogger logger = MMLogger.create(DiceRevealDialog.class);
     private static final int ANIMATION_MILLIS = 500;
     private static final int TIMER_MILLIS = 50;
-    private static final int BADGE_HEIGHT = 19;
+    private static final int BADGE_HEIGHT = 15;
     private static final String IMAGE_PATH = "/megamek/client/images/dice/die_%d.png";
     private static final String SOUND_PATH = "/megamek/client/sounds/dice/dice-roll.wav";
 
@@ -812,55 +811,42 @@ public final class DiceRevealDialog extends JDialog {
         }
     }
 
-    static java.util.List<Integer> layoutBadgeRows(java.util.List<Integer> anchors, int height) {
-        java.util.List<Integer> rows = new ArrayList<>();
-        int next = 0;
-        for (int anchor : anchors) {
-            int y = Math.max(anchor - BADGE_HEIGHT / 2, next);
-            rows.add(y);
-            next = y + BADGE_HEIGHT + 4;
-        }
-        int bottom = Math.max(0, height - BADGE_HEIGHT);
-        for (int i = rows.size() - 1; i >= 0; i--) {
-            int y = Math.max(0, Math.min(rows.get(i), bottom));
-            rows.set(i, y);
-            bottom = y - BADGE_HEIGHT - 4;
-        }
-        return rows;
-    }
-
-    static Map<HitLocation, BadgeDamage> aggregateBadgeDamage(
+    static Map<BadgeLocation, BadgeDamage> aggregateBadgeDamage(
           java.util.List<DiceRevealStep.DamageLocationChange> changes) {
-        Map<HitLocation, BadgeDamage> result = new LinkedHashMap<>();
+        Map<BadgeLocation, BadgeDamage> result = new LinkedHashMap<>();
         for (DiceRevealStep.DamageLocationChange change : changes) {
-            int damage = change.armorDamage() + change.internalDamage();
-            if (damage > 0 || change.critical()) {
-                HitLocation location = new HitLocation(change.location(), change.rear(), change.locationName());
-                BadgeDamage previous = result.getOrDefault(location, new BadgeDamage(0, false, false));
-                result.put(location, new BadgeDamage(previous.amount() + damage,
-                      previous.internal() || change.internalDamage() > 0, previous.critical() || change.critical()));
+            if (change.armorDamage() > 0 || (change.critical() && change.internalDamage() == 0)) {
+                addBadgeDamage(result, new BadgeLocation(change.location(), change.rear(), false),
+                      change.armorDamage(), change.critical());
+            }
+            if (change.internalDamage() > 0) {
+                addBadgeDamage(result, new BadgeLocation(change.location(), false, true),
+                      change.internalDamage(), change.critical());
             }
         }
         return result;
     }
 
-    static boolean badgeDockLeft(Rectangle location, Rectangle section) {
-        return location.getCenterX() < section.getCenterX();
+    private static void addBadgeDamage(Map<BadgeLocation, BadgeDamage> result, BadgeLocation location,
+          int damage, boolean critical) {
+        BadgeDamage previous = result.getOrDefault(location, new BadgeDamage(0, false));
+        result.put(location, new BadgeDamage(previous.amount() + damage, previous.critical() || critical));
     }
 
     static String badgeLabel(BadgeDamage damage) {
-        return ((damage.amount() > 0 ? "-" + damage.amount() : "")
-              + (damage.internal() ? " IS" : "") + (damage.critical() ? " CRIT" : "")).trim();
+        return damage.amount() > 0 ? "-" + damage.amount() : "CRIT";
     }
 
     record HitLocation(int location, boolean rear, String locationName) {
     }
 
-    record BadgeDamage(int amount, boolean internal, boolean critical) {
+    record BadgeLocation(int location, boolean rear, boolean internal) {
+    }
+
+    record BadgeDamage(int amount, boolean critical) {
     }
 
     private static final class HitDiagramPanel extends JPanel {
-        private static final int BADGE_MARGIN = 70;
         private final ArmorPanel armorPanel;
         private final JPanel diagramCards = new JPanel(new java.awt.CardLayout());
         private final JLabel unavailableLabel = new JLabel(
@@ -888,7 +874,6 @@ public final class DiceRevealDialog extends JDialog {
                     paintCallouts(graphics);
                 }
             };
-            diagramCard.setBorder(BorderFactory.createEmptyBorder(0, BADGE_MARGIN, 0, BADGE_MARGIN));
             diagramCard.setBackground(new Color(0x171B21));
             diagramCard.add(armorPanel, BorderLayout.CENTER);
             setMinimumSize(new Dimension(250, 300));
@@ -1007,76 +992,57 @@ public final class DiceRevealDialog extends JDialog {
             if (hitLocations.isEmpty() || snapshotEntity == null) {
                 return;
             }
-            Map<HitLocation, BadgeDamage> damageByLocation = aggregateBadgeDamage(hitLocations);
+            Map<BadgeLocation, BadgeDamage> damageByLocation = aggregateBadgeDamage(hitLocations);
             Graphics2D g = (Graphics2D) graphics.create();
-            g.setFont(g.getFont().deriveFont(Font.BOLD, 11f));
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setFont(g.getFont().deriveFont(Font.BOLD, 10f));
             FontMetrics metrics = g.getFontMetrics();
             double scale = armorPanel.getDisplayScale();
-            Rectangle[] sections = new Rectangle[2];
-            for (int location = 0; location < snapshotEntity.locations(); location++) {
-                for (int rear = 0; rear < 2; rear++) {
-                    Shape shape = armorPanel.getArmorLocationShape(location, rear == 1);
-                    if (shape != null) {
-                        Rectangle bounds = shape.getBounds();
-                        sections[rear] = sections[rear] == null ? bounds : sections[rear].union(bounds);
-                    }
-                }
-            }
-            java.util.List<Badge> badges = new ArrayList<>();
             int fallbackDamage = 0;
             boolean fallbackInternal = false;
             boolean fallbackCritical = false;
-            for (Map.Entry<HitLocation, BadgeDamage> entry : damageByLocation.entrySet()) {
-                HitLocation location = entry.getKey();
+            Map<Point, BadgePaint> anchoredDamage = new LinkedHashMap<>();
+            for (Map.Entry<BadgeLocation, BadgeDamage> entry : damageByLocation.entrySet()) {
+                BadgeLocation location = entry.getKey();
                 BadgeDamage damage = entry.getValue();
-                Shape shape = armorPanel.getArmorLocationShape(location.location(), location.rear());
-                Rectangle section = sections[location.rear() ? 1 : 0];
-                if (shape == null || section == null || shape.getBounds().isEmpty()) {
+                Point anchor = armorPanel.getLocationLabelAnchor(location.location(), location.rear(),
+                      location.internal());
+                if (anchor == null) {
                     fallbackDamage += damage.amount();
-                    fallbackInternal |= damage.internal();
+                    fallbackInternal |= location.internal();
                     fallbackCritical |= damage.critical();
                     continue;
                 }
-                Rectangle bounds = shape.getBounds();
-                int x = armorPanel.getX() + (int) Math.round(bounds.getCenterX() * scale);
-                int y = armorPanel.getY() + (int) Math.round(bounds.getCenterY() * scale);
-                boolean left = badgeDockLeft(bounds, section);
-                badges.add(new Badge(x, y, left, damage));
+                BadgePaint previous = anchoredDamage.getOrDefault(anchor, new BadgePaint(0, false, false));
+                anchoredDamage.put(anchor, new BadgePaint(previous.amount() + damage.amount(),
+                      previous.critical() || damage.critical(), previous.internal() || location.internal()));
             }
-            badges.sort(Comparator.comparingInt(Badge::y));
-            for (boolean left : new boolean[] { true, false }) {
-                java.util.List<Badge> column = badges.stream().filter(badge -> badge.left() == left).toList();
-                java.util.List<Integer> rows = layoutBadgeRows(column.stream().map(Badge::y).toList(),
-                      armorPanel.getParent().getHeight());
-                for (int i = 0; i < column.size(); i++) {
-                    Badge badge = column.get(i);
-                    int y = rows.get(i);
-                    String label = badgeLabel(badge.damage());
-                    int width = Math.min(BADGE_MARGIN - 4, metrics.stringWidth(label) + 10);
-                    int x = badge.left() ? armorPanel.getX() - width - 2
-                          : armorPanel.getX() + armorPanel.getWidth() + 2;
-                    g.setColor(badge.damage().internal() ? new Color(0xFF6258) : new Color(0xE2E5E8));
-                    g.setStroke(new BasicStroke(1f));
-                    g.drawLine(badge.left() ? x + width : x, y + BADGE_HEIGHT / 2, badge.x(), badge.y());
-                    paintBadge(g, x, y, width, label, badge.damage().internal());
-                }
+            for (Map.Entry<Point, BadgePaint> entry : anchoredDamage.entrySet()) {
+                Point anchor = entry.getKey();
+                BadgePaint damage = entry.getValue();
+                String label = badgeLabel(new BadgeDamage(damage.amount(), damage.critical()));
+                int width = metrics.stringWidth(label) + 8;
+                int x = armorPanel.getX() + (int) Math.round(anchor.x * scale) - width / 2;
+                int y = armorPanel.getY() + (int) Math.round(anchor.y * scale) - BADGE_HEIGHT / 2;
+                paintBadge(g, x, y, width, label, damage.internal());
             }
             if (fallbackDamage > 0 || fallbackCritical) {
-                BadgeDamage fallback = new BadgeDamage(fallbackDamage, fallbackInternal, fallbackCritical);
+                BadgeDamage fallback = new BadgeDamage(fallbackDamage, fallbackCritical);
                 String label = badgeLabel(fallback);
                 int width = metrics.stringWidth(label) + 10;
                 paintBadge(g, armorPanel.getX() + (armorPanel.getWidth() - width) / 2, 0,
-                      width, label, fallback.internal());
+                      width, label, fallbackInternal);
             }
             g.dispose();
         }
 
         private static void paintBadge(Graphics2D g, int x, int y, int width, String label, boolean internal) {
-            g.setColor(new Color(0x171B21));
+            g.setColor(new Color(0x16, 0x16, 0x16, 230));
             g.fillRoundRect(x, y, width, BADGE_HEIGHT, 8, 8);
-            g.setColor(internal ? new Color(0xFF6258) : new Color(0xE2E5E8));
-            g.drawRoundRect(x, y, width, BADGE_HEIGHT, 8, 8);
-            g.setColor(Color.WHITE);
+            g.setColor(internal ? new Color(0xE03E3E) : new Color(0xFFB81C));
+            g.setStroke(new BasicStroke(1f));
+            g.drawRoundRect(x, y, width - 1, BADGE_HEIGHT - 1, 8, 8);
+            g.setColor(internal ? new Color(0xFF6B6B) : new Color(0xFFD166));
             g.drawString(label, x + (width - g.getFontMetrics().stringWidth(label)) / 2,
                   y + (BADGE_HEIGHT - g.getFontMetrics().getHeight()) / 2 + g.getFontMetrics().getAscent());
         }
@@ -1097,7 +1063,7 @@ public final class DiceRevealDialog extends JDialog {
             return strokeArea;
         }
 
-        private record Badge(int x, int y, boolean left, BadgeDamage damage) {
+        private record BadgePaint(int amount, boolean critical, boolean internal) {
         }
 
         @Override

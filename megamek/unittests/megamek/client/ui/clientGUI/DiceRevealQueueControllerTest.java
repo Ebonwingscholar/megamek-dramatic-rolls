@@ -19,6 +19,8 @@ package megamek.client.ui.clientGUI;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.mock;
@@ -27,7 +29,9 @@ import static org.mockito.Mockito.when;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
-import java.awt.Rectangle;
+import java.awt.Image;
+import java.awt.Point;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
@@ -37,38 +41,85 @@ import java.util.List;
 import java.util.Vector;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 
 import megamek.client.ui.Messages;
+import megamek.client.ui.widget.mapset.AeroMapSet;
+import megamek.client.ui.widget.mapset.DisplayMapSet;
+import megamek.client.ui.widget.mapset.MekMapSet;
+import megamek.client.ui.widget.mapset.ProtoMekMapSet;
+import megamek.client.ui.widget.mapset.QuadMapSet;
+import megamek.client.ui.widget.mapset.TankMapSet;
+import megamek.client.ui.widget.mapset.TripodMekMapSet;
+import megamek.client.ui.widget.mapset.VTOLMapSet;
 import megamek.common.Report;
 import megamek.common.battleArmor.BattleArmor;
 import megamek.common.game.Game;
 import megamek.common.options.GameOptions;
 import megamek.common.units.Entity;
+import megamek.common.units.Mek;
+import megamek.common.units.ProtoMek;
 import megamek.common.units.QuadMek;
 import megamek.common.units.Tank;
+import megamek.common.units.VTOL;
 import org.junit.jupiter.api.Test;
 
 class DiceRevealQueueControllerTest {
 
     @Test
-    void stacksAndAggregatesDamageCallouts() {
-        Rectangle section = new Rectangle(30, 20, 200, 150);
-        assertTrue(DiceRevealDialog.badgeDockLeft(new Rectangle(35, 40, 30, 30), section));
-        assertFalse(DiceRevealDialog.badgeDockLeft(new Rectangle(115, 40, 30, 30), section));
-        assertEquals(List.of(81, 104, 127), DiceRevealDialog.layoutBadgeRows(List.of(90, 90, 90), 146));
-        assertEquals(List.of(0, 81), DiceRevealDialog.layoutBadgeRows(List.of(0, 100), 100));
+    void aggregatesDamageCalloutsByLocationAndLayer() {
         List<DiceRevealStep.DamageLocationChange> changes = List.of(
               new DiceRevealStep.DamageLocationChange(1, "CT", false, 5, 0, false, false, 10, 5, 10, 10),
               new DiceRevealStep.DamageLocationChange(1, "CT", false, 2, 1, true, false, 5, 3, 10, 9),
               new DiceRevealStep.DamageLocationChange(1, "CT", true, 4, 0, false, false, 8, 4, 10, 10));
         var result = DiceRevealDialog.aggregateBadgeDamage(changes);
-        assertEquals(new DiceRevealDialog.BadgeDamage(8, true, true),
-              result.get(new DiceRevealDialog.HitLocation(1, false, "CT")));
-        assertEquals(new DiceRevealDialog.BadgeDamage(4, false, false),
-              result.get(new DiceRevealDialog.HitLocation(1, true, "CT")));
-        assertEquals("-8 IS CRIT", DiceRevealDialog.badgeLabel(new DiceRevealDialog.BadgeDamage(8, true, true)));
+        assertEquals(new DiceRevealDialog.BadgeDamage(7, true),
+              result.get(new DiceRevealDialog.BadgeLocation(1, false, false)));
+        assertEquals(new DiceRevealDialog.BadgeDamage(1, true),
+              result.get(new DiceRevealDialog.BadgeLocation(1, false, true)));
+        assertEquals(new DiceRevealDialog.BadgeDamage(4, false),
+              result.get(new DiceRevealDialog.BadgeLocation(1, true, false)));
+        assertEquals("-7", DiceRevealDialog.badgeLabel(new DiceRevealDialog.BadgeDamage(7, true)));
+    }
+
+    @Test
+    void labelAnchorsFollowDiagramTranslationsAndAvoidArmorValues() {
+        JPanel component = new JPanel() {
+            @Override
+            public Image createImage(int width, int height) {
+                return new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+            }
+        };
+        for (DisplayMapSet map : List.of(new MekMapSet(component, null), new QuadMapSet(component, null),
+              new TripodMekMapSet(component, null))) {
+            Point front = map.getLocationLabelAnchor(Mek.LOC_CENTER_TORSO, false, false);
+            Point rear = map.getLocationLabelAnchor(Mek.LOC_CENTER_TORSO, true, false);
+            Point internal = map.getLocationLabelAnchor(Mek.LOC_CENTER_TORSO, false, true);
+            assertNotNull(front);
+            assertNotNull(rear);
+            assertNotNull(internal);
+            assertNotEquals(front, map.getArmorValueAnchor(Mek.LOC_CENTER_TORSO, false));
+            assertNotEquals(front, rear);
+            assertNotEquals(front, internal);
+            map.getContentGroup().translate(17, 23);
+            assertEquals(new Point(front.x + 17, front.y + 23),
+                  map.getLocationLabelAnchor(Mek.LOC_CENTER_TORSO, false, false));
+        }
+        DisplayMapSet tank = new TankMapSet(component, null);
+        assertNotEquals(tank.getLocationLabelAnchor(Tank.LOC_FRONT, false, false),
+              tank.getArmorValueAnchor(Tank.LOC_FRONT, false));
+        assertNotEquals(tank.getLocationLabelAnchor(Tank.LOC_FRONT, false, false),
+              tank.getLocationLabelAnchor(Tank.LOC_FRONT, false, true));
+        DisplayMapSet vtol = new VTOLMapSet(component, null);
+        assertNotNull(vtol.getLocationLabelAnchor(VTOL.LOC_ROTOR, false, false));
+        assertNotNull(vtol.getLocationLabelAnchor(VTOL.LOC_ROTOR, false, true));
+        DisplayMapSet aero = new AeroMapSet(component, null);
+        assertNotEquals(aero.getLocationLabelAnchor(0, false, false), aero.getArmorValueAnchor(0, false));
+        DisplayMapSet proto = new ProtoMekMapSet(component, null);
+        assertNotEquals(proto.getLocationLabelAnchor(ProtoMek.LOC_HEAD, false, false),
+              proto.getArmorValueAnchor(ProtoMek.LOC_HEAD, false));
     }
 
     @Test

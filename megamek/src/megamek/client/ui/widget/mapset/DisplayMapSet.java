@@ -68,6 +68,13 @@ public interface DisplayMapSet {
     }
 
     /**
+     * Returns the center of the location name, in PicMap content coordinates.
+     */
+    default Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return null;
+    }
+
+    /**
      * Stripes the given locations to show that they have taken a critical hit. The locations are colored by how
      * damaged they are, so a critical hit is striped over that color rather than replacing it, and both can be
      * read at once. Called after {@link #setEntity}, which is what applies the damage colors.

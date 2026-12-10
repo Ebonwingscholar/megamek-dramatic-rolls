@@ -228,6 +228,20 @@ public class VTOLMapSet implements DisplayMapSet {
     }
 
     @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        int index = switch (location) {
+            case VTOL.LOC_FRONT -> internal ? LABEL_FRONT_IS + 1 : LABEL_FRONT_ARMOR;
+            case VTOL.LOC_RIGHT -> internal ? LABEL_RIGHT_IS_1 + 1 : LABEL_RIGHT_ARMOR_1;
+            case VTOL.LOC_LEFT -> internal ? LABEL_LEFT_IS_1 + 3 : LABEL_LEFT_ARMOR_1;
+            case VTOL.LOC_REAR -> internal ? LABEL_REAR_IS + 5 : LABEL_REAR_ARMOR;
+            case VTOL.LOC_ROTOR -> internal ? LABEL_ROTOR_IS + 6 : LABEL_ROTOR_ARMOR_1 + 1;
+            case VTOL.LOC_TURRET -> internal ? LABEL_CHIN_TU_IS + 1 : LABEL_CHIN_TU_ARMOR;
+            default -> -1;
+        };
+        return MapSetGeometry.labelAnchor(labels, index);
+    }
+
+    @Override
     public void setEntity(Entity e) {
         VTOL vtol = (VTOL) e;
         int armor;

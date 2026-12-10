@@ -248,6 +248,12 @@ public class MekMapSet implements DisplayMapSet {
     }
 
     @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(labels,
+              location + (internal ? INT_STRUCTURE_OFFSET : rear ? REAR_AREA_OFFSET : 0));
+    }
+
+    @Override
     public void setEntity(Entity e) {
         Mek m = (Mek) e;
         boolean mtHeat = (e.getGame() != null)

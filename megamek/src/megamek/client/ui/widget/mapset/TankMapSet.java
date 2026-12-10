@@ -169,6 +169,12 @@ public class TankMapSet implements DisplayMapSet {
     }
 
     @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return location < Tank.LOC_FRONT || location > Tank.LOC_TURRET ? null
+              : MapSetGeometry.labelAnchor(labels, location + (internal ? INT_STR_OFFSET : 0));
+    }
+
+    @Override
     public void setEntity(Entity e) {
         Tank t = (Tank) e;
         int a;

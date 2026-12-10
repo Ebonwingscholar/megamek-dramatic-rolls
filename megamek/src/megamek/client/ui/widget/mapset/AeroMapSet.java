@@ -142,6 +142,12 @@ public class AeroMapSet implements DisplayMapSet {
     }
 
     @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(labels, internal ? 4 : location < 0 || location >= Aero.LOC_WINGS
+              ? -1 : location);
+    }
+
+    @Override
     public void setEntity(Entity e) {
         Aero t = (Aero) e;
         int a;

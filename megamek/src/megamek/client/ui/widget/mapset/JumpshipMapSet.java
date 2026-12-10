@@ -141,6 +141,11 @@ public class JumpshipMapSet implements DisplayMapSet {
     }
 
     @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(labels, internal ? 6 : location < 0 || location >= 6 ? -1 : location);
+    }
+
+    @Override
     public void setEntity(Entity e) {
         Jumpship t = (Jumpship) e;
         int a;

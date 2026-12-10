@@ -181,6 +181,11 @@ public class ProtoMekMapSet implements DisplayMapSet {
         return MapSetGeometry.anchor(armorLabels, location);
     }
 
+    @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(sectionLabels, location);
+    }
+
     /**
      * Show the diagram for the given ProtoMek.
      *
