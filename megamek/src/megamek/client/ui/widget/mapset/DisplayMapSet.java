@@ -35,6 +35,7 @@
 package megamek.client.ui.widget.mapset;
 
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.Shape;
 import java.util.Set;
 import java.util.Vector;
@@ -64,6 +65,17 @@ public interface DisplayMapSet {
      * Returns the center of the armor value's text baseline, in PicMap content coordinates.
      */
     default Point getArmorValueAnchor(int location, boolean rear) {
+        return null;
+    }
+
+    /**
+     * Returns the center of the location name, in PicMap content coordinates.
+     */
+    default Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return null;
+    }
+
+    default Rectangle getLocationValueBounds(int location, boolean rear, boolean internal) {
         return null;
     }
 

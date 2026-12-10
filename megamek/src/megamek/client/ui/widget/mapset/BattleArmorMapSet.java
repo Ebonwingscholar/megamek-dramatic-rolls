@@ -41,6 +41,7 @@ import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Image;
 import java.awt.Point;
+import java.awt.Shape;
 import java.util.Vector;
 import javax.swing.JComponent;
 
@@ -54,8 +55,8 @@ import megamek.client.ui.widget.picmap.PMAreasGroup;
 import megamek.client.ui.widget.picmap.PMPicArea;
 import megamek.client.ui.widget.picmap.PMUtil;
 import megamek.client.ui.widget.picmap.PMValueLabel;
-import megamek.common.battleArmor.BattleArmor;
 import megamek.common.Configuration;
+import megamek.common.battleArmor.BattleArmor;
 import megamek.common.units.Entity;
 import megamek.common.util.fileUtils.MegaMekFile;
 
@@ -125,6 +126,12 @@ public class BattleArmorMapSet implements DisplayMapSet {
     @Override
     public Vector<BackGroundDrawer> getBackgroundDrawers() {
         return bgDrawers;
+    }
+
+    @Override
+    public Shape getArmorLocationShape(int location, boolean rear) {
+        return !rear && location > 0 && location <= unitAreas.length
+              ? unitAreas[location - 1].getAreaShape() : null;
     }
 
     @Override

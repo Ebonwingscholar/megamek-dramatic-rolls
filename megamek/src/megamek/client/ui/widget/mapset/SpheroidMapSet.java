@@ -47,11 +47,11 @@ import javax.swing.JComponent;
 
 import megamek.MMConstants;
 import megamek.client.ui.clientGUI.GUIPreferences;
-import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.BackGroundDrawer;
 import megamek.client.ui.widget.SkinXMLHandler;
 import megamek.client.ui.widget.UnitDisplaySkinSpecification;
 import megamek.client.ui.widget.WidgetUtils;
+import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.picmap.PMAreasGroup;
 import megamek.client.ui.widget.picmap.PMSimpleLabel;
 import megamek.client.ui.widget.picmap.PMSimplePolygonArea;
@@ -140,6 +140,12 @@ public class SpheroidMapSet implements DisplayMapSet {
     @Override
     public Point getArmorValueAnchor(int location, boolean rear) {
         return location == Aero.LOC_WINGS ? null : MapSetGeometry.anchor(vLabels, location);
+    }
+
+    @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(labels, internal ? 4 : location < 0 || location >= Aero.LOC_WINGS
+              ? -1 : location);
     }
 
     @Override

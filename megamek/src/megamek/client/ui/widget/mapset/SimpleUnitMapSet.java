@@ -52,6 +52,7 @@ import megamek.client.ui.widget.UnitDisplaySkinSpecification;
 import megamek.client.ui.widget.WidgetUtils;
 import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.picmap.PMAreasGroup;
+import megamek.client.ui.widget.picmap.PMSimpleLabel;
 import megamek.client.ui.widget.picmap.PMSimplePolygonArea;
 import megamek.client.ui.widget.picmap.PMUtil;
 import megamek.client.ui.widget.picmap.PMValueLabel;
@@ -75,6 +76,7 @@ public class SimpleUnitMapSet implements DisplayMapSet {
 
     /** The boxes by location, so the ones with a critical hit can be striped. */
     private PMSimplePolygonArea[] areas = new PMSimplePolygonArea[0];
+    private PMSimpleLabel[] locationLabels = new PMSimpleLabel[0];
     private PMValueLabel[] valueLabels = new PMValueLabel[0];
 
     private static final GUIPreferences GUIP = GUIPreferences.getInstance();
@@ -119,9 +121,15 @@ public class SimpleUnitMapSet implements DisplayMapSet {
     }
 
     @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(locationLabels, location);
+    }
+
+    @Override
     public void setEntity(Entity entity) {
         content.removeAll();
         areas = new PMSimplePolygonArea[entity.locations()];
+        locationLabels = new PMSimpleLabel[entity.locations()];
         valueLabels = new PMValueLabel[entity.locations()];
         FontMetrics labelMetrics = jComponent.getFontMetrics(FONT_LABEL);
         FontMetrics valueMetrics = jComponent.getFontMetrics(FONT_VALUE);
@@ -136,8 +144,9 @@ public class SimpleUnitMapSet implements DisplayMapSet {
             PMSimplePolygonArea area = new PMSimplePolygonArea(box, locationSelectListener, location);
             areas[location] = area;
             content.addArea(area);
-            content.addArea(WidgetUtils.createLabel(entity.getLocationAbbr(location), labelMetrics, Color.black,
-                  BOX_LEFT + LABEL_OFFSET_X, top + BOX_HEIGHT / 2));
+            locationLabels[location] = WidgetUtils.createLabel(entity.getLocationAbbr(location), labelMetrics,
+                  Color.black, BOX_LEFT + LABEL_OFFSET_X, top + BOX_HEIGHT / 2);
+            content.addArea(locationLabels[location]);
 
             int originalArmor = Math.max(entity.getOArmor(location), 0);
             int armor = Math.max(entity.getArmor(location), 0);

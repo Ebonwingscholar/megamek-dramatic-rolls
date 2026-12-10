@@ -48,10 +48,10 @@ import javax.swing.JComponent;
 
 import megamek.MMConstants;
 import megamek.client.ui.clientGUI.GUIPreferences;
-import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.BackGroundDrawer;
 import megamek.client.ui.widget.SkinXMLHandler;
 import megamek.client.ui.widget.UnitDisplaySkinSpecification;
+import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.picmap.PMAreasGroup;
 import megamek.client.ui.widget.picmap.PMSimplePolygonArea;
 import megamek.client.ui.widget.picmap.PMUtil;
@@ -179,6 +179,11 @@ public class ProtoMekMapSet implements DisplayMapSet {
     @Override
     public Point getArmorValueAnchor(int location, boolean rear) {
         return MapSetGeometry.anchor(armorLabels, location);
+    }
+
+    @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(sectionLabels, location);
     }
 
     /**

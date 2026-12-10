@@ -40,6 +40,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Image;
+import java.awt.Point;
 import java.awt.Polygon;
 import java.util.Set;
 import java.util.Vector;
@@ -48,11 +49,11 @@ import javax.swing.JComponent;
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.GUIPreferences;
-import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.BackGroundDrawer;
 import megamek.client.ui.widget.SkinXMLHandler;
 import megamek.client.ui.widget.UnitDisplaySkinSpecification;
 import megamek.client.ui.widget.WidgetUtils;
+import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.picmap.PMAreasGroup;
 import megamek.client.ui.widget.picmap.PMPicPolygonalArea;
 import megamek.client.ui.widget.picmap.PMSimpleLabel;
@@ -195,6 +196,12 @@ public class ArmlessMekMapSet implements DisplayMapSet {
     @Override
     public Vector<BackGroundDrawer> getBackgroundDrawers() {
         return bgDrawers;
+    }
+
+    @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return MapSetGeometry.labelAnchor(labels,
+              location + (internal ? INT_STRUCTURE_OFFSET : rear ? REAR_AREA_OFFSET : 0));
     }
 
     @Override

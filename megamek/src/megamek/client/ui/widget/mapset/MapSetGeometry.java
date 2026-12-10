@@ -21,6 +21,7 @@ import java.awt.Point;
 import java.awt.Shape;
 import java.awt.geom.Area;
 
+import megamek.client.ui.widget.picmap.PMSimpleLabel;
 import megamek.client.ui.widget.picmap.PMSimplePolygonArea;
 import megamek.client.ui.widget.picmap.PMValueLabel;
 
@@ -46,6 +47,14 @@ final class MapSetGeometry {
     static Point anchor(PMValueLabel[] labels, int index) {
         return index >= 0 && index < labels.length && labels[index] != null
               ? labels[index].getTextBaselineCenter() : null;
+    }
+
+    static Point labelAnchor(PMSimpleLabel[] labels, int index) {
+        if (index < 0 || index >= labels.length || labels[index] == null) {
+            return null;
+        }
+        var bounds = labels[index].getBounds();
+        return new Point((int) Math.round(bounds.getCenterX()), (int) Math.round(bounds.getCenterY()));
     }
 
     static Point center(Point... points) {

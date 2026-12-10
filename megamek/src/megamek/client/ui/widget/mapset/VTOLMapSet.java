@@ -49,11 +49,11 @@ import javax.swing.JComponent;
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.GUIPreferences;
-import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.BackGroundDrawer;
 import megamek.client.ui.widget.SkinXMLHandler;
 import megamek.client.ui.widget.UnitDisplaySkinSpecification;
 import megamek.client.ui.widget.WidgetUtils;
+import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.picmap.PMAreasGroup;
 import megamek.client.ui.widget.picmap.PMSimpleLabel;
 import megamek.client.ui.widget.picmap.PMSimplePolygonArea;
@@ -225,6 +225,20 @@ public class VTOLMapSet implements DisplayMapSet {
             case VTOL.LOC_TURRET -> MapSetGeometry.anchor(vLabels, LABEL_CHIN_TU_ARMOR);
             default -> null;
         };
+    }
+
+    @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        int index = switch (location) {
+            case VTOL.LOC_FRONT -> internal ? LABEL_FRONT_IS + 1 : LABEL_FRONT_ARMOR;
+            case VTOL.LOC_RIGHT -> internal ? LABEL_RIGHT_IS_1 + 1 : LABEL_RIGHT_ARMOR_1;
+            case VTOL.LOC_LEFT -> internal ? LABEL_LEFT_IS_1 + 3 : LABEL_LEFT_ARMOR_1;
+            case VTOL.LOC_REAR -> internal ? LABEL_REAR_IS + 5 : LABEL_REAR_ARMOR;
+            case VTOL.LOC_ROTOR -> internal ? LABEL_ROTOR_IS + 6 : LABEL_ROTOR_ARMOR_1 + 1;
+            case VTOL.LOC_TURRET -> internal ? LABEL_CHIN_TU_IS + 1 : LABEL_CHIN_TU_ARMOR;
+            default -> -1;
+        };
+        return MapSetGeometry.labelAnchor(labels, index);
     }
 
     @Override

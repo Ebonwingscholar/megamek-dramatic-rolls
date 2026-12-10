@@ -49,11 +49,11 @@ import javax.swing.JComponent;
 import megamek.MMConstants;
 import megamek.client.ui.Messages;
 import megamek.client.ui.clientGUI.GUIPreferences;
-import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.BackGroundDrawer;
 import megamek.client.ui.widget.SkinXMLHandler;
 import megamek.client.ui.widget.UnitDisplaySkinSpecification;
 import megamek.client.ui.widget.WidgetUtils;
+import megamek.client.ui.widget.picmap.LocationSelectListener;
 import megamek.client.ui.widget.picmap.PMAreasGroup;
 import megamek.client.ui.widget.picmap.PMSimpleLabel;
 import megamek.client.ui.widget.picmap.PMSimplePolygonArea;
@@ -166,6 +166,12 @@ public class TankMapSet implements DisplayMapSet {
     @Override
     public Point getArmorValueAnchor(int location, boolean rear) {
         return MapSetGeometry.anchor(vLabels, location);
+    }
+
+    @Override
+    public Point getLocationLabelAnchor(int location, boolean rear, boolean internal) {
+        return location < Tank.LOC_FRONT || location > Tank.LOC_TURRET ? null
+              : MapSetGeometry.labelAnchor(labels, location + (internal ? INT_STR_OFFSET : 0));
     }
 
     @Override

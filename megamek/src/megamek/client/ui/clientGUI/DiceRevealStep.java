@@ -55,7 +55,7 @@ public record DiceRevealStep(String attackerName,
         if (kind == Kind.EVENT) {
             return eventText;
         }
-        return attackerName + (hit ? " hits " : " misses ") + targetName + " with a " + actionName;
+        return attackerName + (hit ? " hits " : " misses ") + targetName + " with " + actionName;
     }
 
     public String clusterResultLine() {
