@@ -66,22 +66,26 @@ class DiceRevealQueueControllerTest {
                 DiceRevealStep text = new DiceRevealStep("Target", 2, "[CRIT]", 0, 0, 0, false,
                       "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
                       DiceRevealStep.Kind.EVENT, "[CRIT]", "Critical hit");
+                DiceRevealStep moreText = new DiceRevealStep("Target", 2, "[CRIT]", 0, 0, 0, false,
+                      "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                      DiceRevealStep.Kind.EVENT, "[CRIT]", "Weapon damaged");
                 DiceRevealStep roll = new DiceRevealStep("Target", 2, "[PSR]", 5, 2, 2, false,
                       "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
                       DiceRevealStep.Kind.EVENT, "[PSR]", "Piloting check failed");
-                dialog.showCard(List.of(attack, text, roll), 1, 1);
+                dialog.showCard(List.of(attack, text, moreText, roll), 1, 1);
                 JButton next = findComponent(dialog, JButton.class, Messages.getString("DiceRevealDialog.nextButton"));
                 JTextArea details = findComponent(dialog, JTextArea.class, null);
                 next.doClick();
-                assertEquals("", details.getText());
+                assertEquals("Critical hit\nWeapon damaged", details.getText());
                 next.doClick();
-                assertEquals("Critical hit", details.getText());
+                assertEquals("Critical hit\nWeapon damaged", details.getText());
                 next.doClick();
-                assertEquals("Critical hit", details.getText());
-                next.doClick();
-                assertEquals("Critical hit\nPiloting check failed", details.getText());
+                assertEquals("Critical hit\nWeapon damaged\nPiloting check failed", details.getText());
                 assertEquals(0, advances[0]);
                 next.doClick();
+                assertEquals(1, advances[0]);
+                dialog.showCard(List.of(text, moreText, roll), 1, 1);
+                assertEquals("Critical hit\nWeapon damaged", details.getText());
                 assertEquals(1, advances[0]);
             } finally {
                 dialog.dispose();
@@ -114,6 +118,7 @@ class DiceRevealQueueControllerTest {
         addWeaponAttack(reports, "LRM", 2);
         reports.add(reportWithText(3325, "5 missiles hit, cluster roll <span title='rolls: 3, 4'>7</span>"));
         reports.add(reportWithText(4135, "hits CT"));
+        reports.add(reportWithText(9999, "."));
         reports.add(damageReport(6065, 5, "CT"));
         reports.add(armorRemainingReport(5));
         reports.add(reportWithText(6305, "Critical hit on CT"));
@@ -142,6 +147,29 @@ class DiceRevealQueueControllerTest {
         assertFalse(first.get(6).hasRoll());
         assertEquals(2, first.get(7).die1());
         assertEquals(1, cards.getLast().size());
+    }
+
+    @Test
+    void endOfPhaseChecksDoNotAttachToPreviousAttack() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        List<Report> reports = new ArrayList<>();
+        addWeaponAttack(reports, "Laser", 2);
+        reports.add(reportWithText(3900, "Piloting Rolls"));
+        reports.add(reportWithText(2180, "<a href='#entity:2'>Target</a> must make a piloting skill check"));
+        reports.add(reportWithText(2185, "Needs 5, rolls <span title='rolls: 2, 2'>4</span>: falls"));
+        reports.add(reportWithText(3901, "Consciousness Rolls"));
+        reports.add(reportWithText(6030, "<a href='#entity:2'>Target</a> needs a 5 to stay conscious, "
+              + "rolls <span title='rolls: 3, 3'>6</span>"));
+
+        List<List<DiceRevealStep>> cards = DiceRevealQueueController.extractCards(reports, game, java.util.Map.of());
+        assertEquals(3, cards.size());
+        assertEquals(DiceRevealStep.Kind.ATTACK, cards.getFirst().getFirst().kind());
+        assertEquals(DiceRevealStep.Kind.EVENT, cards.get(1).getFirst().kind());
+        assertEquals(DiceRevealStep.Kind.EVENT, cards.get(2).getFirst().kind());
+        assertEquals(5, cards.get(2).getFirst().targetNumber());
+        assertEquals(3, cards.get(2).getFirst().die1());
     }
 
     @Test

@@ -43,7 +43,7 @@ public final class DiceRevealQueueController {
     private static final Pattern ENTITY_LINK = Pattern.compile("#entity:(\\d+)");
     private static final Pattern ROLL_TOOLTIP = Pattern.compile(
           "rolls:\\s*(\\d+)(?:\\s*,\\s*(\\d+))?", Pattern.CASE_INSENSITIVE);
-    private static final Pattern TARGET_NUMBER = Pattern.compile("needs\\s+(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TARGET_NUMBER = Pattern.compile("needs\\s+(?:a\\s+)?(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern DAMAGE_AMOUNT = Pattern.compile(
           "(?:takes\\s+(\\d+)\\s+damage|([0-9]+)\\s+internal damage)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ARMOR_REMAINING = Pattern.compile(
@@ -418,8 +418,9 @@ public final class DiceRevealQueueController {
                           type == DiceRevealStep.EventType.CRITICAL ? cleanEventText(report.text()) : "", roll, damage));
                 } else {
                     String text = cleanEventText(report.text());
-                    if (!text.isBlank()) {
-                        steps.add(createEventStep(subject, DiceRevealStep.EventType.PHYSICAL, text, roll, List.of()));
+                    if (hasMeaningfulText(text) || roll != null) {
+                        steps.add(createEventStep(subject, DiceRevealStep.EventType.PHYSICAL,
+                              hasMeaningfulText(text) ? text : "", roll, List.of()));
                     }
                 }
                 i = next - 1;
@@ -453,12 +454,16 @@ public final class DiceRevealQueueController {
                     }
                 }
                 String text = cleanEventText(report.text());
-                if (!text.isBlank() || roll != null || !damage.isEmpty()) {
+                if (hasMeaningfulText(text) || roll != null || !damage.isEmpty()) {
                     steps.add(createEventStep(subject, type == null ? DiceRevealStep.EventType.PHYSICAL : type,
-                          text, roll, damage));
+                          hasMeaningfulText(text) ? text : "", roll, damage));
                 }
             }
         }
+    }
+
+    private static boolean hasMeaningfulText(String text) {
+        return text.codePoints().anyMatch(Character::isLetterOrDigit);
     }
 
     private static boolean isAttackDetail(int messageId) {
@@ -684,7 +689,8 @@ public final class DiceRevealQueueController {
         int end = start + 1;
         while (end < reports.size()) {
             int messageId = reports.get(end).messageId;
-            if (messageId == 3115 || messageId == 3116 || messageId == 3100 || messageId == 3101
+            if (messageId == 3900 || messageId == 3901
+                  || messageId == 3115 || messageId == 3116 || messageId == 3100 || messageId == 3101
                   || messageId == 3102 || messageId == 4005 || PHYSICAL_ACTION_MESSAGES.contains(messageId)) {
                 break;
             }

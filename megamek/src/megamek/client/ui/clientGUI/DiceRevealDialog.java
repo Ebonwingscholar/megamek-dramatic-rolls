@@ -210,24 +210,32 @@ public final class DiceRevealDialog extends JDialog {
             updateDamageSummary(step);
             hitDiagram.revealLocations();
         }
+        if (!hasRoll) {
+            flushTextSubsteps();
+        }
         SwingUtilities.invokeLater(nextButton::requestFocusInWindow);
     }
 
     private void showSubstep(DiceRevealStep step) {
         stopAnimation();
         currentStep = step;
-        targetLabel.setText(step.targetNumber() > 0
-              ? step.eventLabel() + "  •  " + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber())
-              : Messages.getString("DiceRevealDialog.targetNumber", currentCard.getFirst().targetNumber()));
+        if (step.hasRoll()) {
+            hitDiagram.clearLocations();
+            targetLabel.setText(step.targetNumber() > 0
+                  ? step.eventLabel() + "  •  " + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber())
+                  : Messages.getString("DiceRevealDialog.targetNumber", currentCard.getFirst().targetNumber()));
+        }
         finalDie1 = step.die1();
         finalDie2 = step.die2();
         landed = !step.hasRoll();
-        dicePanel.setVisible(step.hasRoll());
-        firstDie.setVisible(step.hasRoll());
-        secondDie.setVisible(step.hasSecondDie());
+        if (step.hasRoll()) {
+            dicePanel.setVisible(true);
+            firstDie.setVisible(true);
+            secondDie.setVisible(step.hasSecondDie());
+        }
         if (!step.damageChanges().isEmpty()) {
             Entity target = game.getEntityFromAllSources(step.targetUnitId());
-            hitDiagram.displayTarget(target, step, step.damageChanges());
+            hitDiagram.displayTarget(target, step, step.damageChanges(), true);
         }
         if (step.hasRoll()) {
             firstDie.setFace(randomFace(0));
@@ -238,6 +246,12 @@ public final class DiceRevealDialog extends JDialog {
             animationTimer.start();
         } else {
             finishSubstep();
+        }
+    }
+
+    private void flushTextSubsteps() {
+        while (substepIndex + 1 < currentCard.size() && !currentCard.get(substepIndex + 1).hasRoll()) {
+            showSubstep(currentCard.get(++substepIndex));
         }
     }
 
@@ -526,13 +540,14 @@ public final class DiceRevealDialog extends JDialog {
         if (currentStep != null) {
             if (substepIndex > 0) {
                 finishSubstep();
-                return;
+            } else {
+                outcomeLabel.setText(formatHeadline(currentStep.combatHeadline()));
+                outcomeLabel.setForeground(currentStep.kind() == DiceRevealStep.Kind.EVENT
+                      ? eventColor(currentStep) : currentStep.hit() ? new Color(0x247A38) : new Color(0xA52A2A));
+                updateDamageSummary(currentStep);
+                hitDiagram.revealLocations();
             }
-            outcomeLabel.setText(formatHeadline(currentStep.combatHeadline()));
-            outcomeLabel.setForeground(currentStep.kind() == DiceRevealStep.Kind.EVENT
-                  ? eventColor(currentStep) : currentStep.hit() ? new Color(0x247A38) : new Color(0xA52A2A));
-            updateDamageSummary(currentStep);
-            hitDiagram.revealLocations();
+            flushTextSubsteps();
         }
     }
 
@@ -803,12 +818,23 @@ public final class DiceRevealDialog extends JDialog {
         private void displayTarget(Entity target,
                                    DiceRevealStep step,
                                    java.util.List<DiceRevealStep.DamageLocationChange> locations) {
+            displayTarget(target, step, locations, false);
+        }
+
+        private void displayTarget(Entity target,
+                                   DiceRevealStep step,
+                                   java.util.List<DiceRevealStep.DamageLocationChange> locations,
+                                   boolean append) {
+            boolean sameTarget = append && this.target != null && target != null
+                  && this.target.getId() == target.getId();
             this.target = target;
             this.step = step;
             setBorder(BorderFactory.createTitledBorder(Messages.getString("DiceRevealDialog.targetDamage")
                   + (target == null ? "" : " — " + target.getShortName())));
             pendingHitLocations = java.util.List.copyOf(locations);
-            hitLocations = java.util.List.of();
+            if (!sameTarget) {
+                hitLocations = java.util.List.of();
+            }
             refreshLocationDamageBadges();
             snapshotEntity = copyEntity(target);
             if (snapshotEntity == null) {
@@ -820,10 +846,21 @@ public final class DiceRevealDialog extends JDialog {
         }
 
         private void revealLocations() {
-            hitLocations = pendingHitLocations;
+            java.util.List<DiceRevealStep.DamageLocationChange> combined = new java.util.ArrayList<>(hitLocations);
+            combined.addAll(pendingHitLocations);
+            hitLocations = java.util.List.copyOf(combined);
+            pendingHitLocations = java.util.List.of();
             if (step != null) {
                 showSnapshot(step.afterAttack());
             }
+
+            refreshLocationDamageBadges();
+            armorPanel.repaint();
+        }
+
+        private void clearLocations() {
+            hitLocations = java.util.List.of();
+            pendingHitLocations = java.util.List.of();
             refreshLocationDamageBadges();
             armorPanel.repaint();
         }
