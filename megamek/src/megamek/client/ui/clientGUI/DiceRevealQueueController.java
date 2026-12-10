@@ -29,6 +29,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 
+import megamek.client.ui.Messages;
 import megamek.common.Report;
 import megamek.common.enums.GamePhase;
 import megamek.common.game.Game;
@@ -217,16 +218,62 @@ public final class DiceRevealQueueController {
                                                      List<Integer> cardSizes) {
         List<DiceRevealStep> result = new ArrayList<>();
         Entity attacker = null;
+        Entity checkSubject = null;
+        int checkSection = 0;
 
         for (int i = 0; i < reports.size(); i++) {
             Report report = reports.get(i);
+            if (report.messageId == 3900 || report.messageId == 3901) {
+                checkSection = report.messageId;
+                checkSubject = null;
+                continue;
+            }
+            if (cardSizes != null && isPhaseCheckStart(report.messageId, checkSection)) {
+                int firstStep = result.size();
+                int rollIndex = i;
+                if (report.messageId == 2180 || report.messageId == 2280 || report.messageId == 2291) {
+                    int next = i + 1;
+                    while (next < reports.size() && (reports.get(next).messageId == 2285
+                          || reports.get(next).messageId == 2291 && report.messageId == 2280)) {
+                        next++;
+                    }
+                    if (next < reports.size() && isPilotingResult(reports.get(next).messageId)) {
+                        rollIndex = next;
+                    }
+                }
+                Entity subject = resolveSubject(game, report, checkSubject);
+                checkSubject = subject;
+                String text = summarizeReports(reports, i, rollIndex + 1);
+                String title = Messages.getString(checkSection == 3900
+                      ? "DiceRevealDialog.pilotingCheck" : "DiceRevealDialog.consciousnessCheck");
+                DiceRevealStep check = createEventStep(subject, checkSection == 3900
+                            ? DiceRevealStep.EventType.PSR : DiceRevealStep.EventType.PILOT,
+                      text, findRoll(reports, rollIndex, rollIndex + 1), List.of());
+                result.add(new DiceRevealStep(check.attackerName(), check.attackerUnitId(), title,
+                      check.targetNumber(), check.die1(), check.die2(), check.hit(), check.targetName(),
+                      check.clusterSummary(), check.targetUnitId(), check.hitLocations(), check.damageSummary(),
+                      check.damageChanges(), check.beforeAttack(), check.afterAttack(), check.kind(), title, text));
+                int end = rollIndex + 1;
+                int attackEnd = findAttackEnd(reports, rollIndex);
+                while (end < attackEnd && reports.get(end).messageId != 3900
+                      && reports.get(end).messageId != 3901
+                      && !isPhaseCheckStart(reports.get(end).messageId, checkSection)) {
+                    end++;
+                }
+                appendDetails(result, reports, rollIndex + 1, end, game, subject, true);
+                cardSizes.add(result.size() - firstStep);
+                i = end - 1;
+                continue;
+            }
             if (report.messageId == 3100 || report.messageId == 3101 || report.messageId == 3102
                   || report.messageId == 4005) {
+                checkSection = 0;
                 String headerText = report.text();
                 int attackerId = findEntityId(headerText);
                 attacker = findEntity(game, attackerId >= 0 ? attackerId : reportSubject(report));
             }
             if (PHYSICAL_ACTION_MESSAGES.contains(report.messageId)) {
+                checkSection = 0;
                 int end = findAttackEnd(reports, i);
                 int firstStep = result.size();
                 Report rollReport = findReport(reports, i, end, 4025);
@@ -277,6 +324,7 @@ public final class DiceRevealQueueController {
                 continue;
             }
 
+            checkSection = 0;
             int end = findAttackEnd(reports, i);
             int firstStep = result.size();
 
@@ -318,6 +366,17 @@ public final class DiceRevealQueueController {
         }
         reconstructDamageChanges(result, game, baseline);
         return result;
+    }
+
+    private static boolean isPilotingResult(int messageId) {
+        return messageId == 2185 || messageId == 2190 || messageId == 2193
+              || messageId == 2299 || messageId == 2300 || messageId == 2306;
+    }
+
+    private static boolean isPhaseCheckStart(int messageId, int section) {
+        return section == 3900 && (messageId == 2180 || messageId == 2275 || messageId == 2280
+              || messageId == 2291 || isPilotingResult(messageId))
+              || section == 3901 && (messageId == 6029 || messageId == 6030);
     }
 
     private static DiceRevealStep createStep(Entity attacker,
@@ -387,9 +446,13 @@ public final class DiceRevealQueueController {
               attack.targetUnitId(), List.of(), "", List.of(), List.of(), List.of(),
               attack.kind(), attack.eventLabel(), attack.eventText()));
         Entity target = findEntity(game, attack.targetUnitId());
+        appendDetails(steps, reports, start, end, game, target, false);
+    }
+
+    private static void appendDetails(List<DiceRevealStep> steps, List<Report> reports,
+                                      int start, int end, Game game, Entity target, boolean detailsStarted) {
         Map<Integer, DiceRevealStep.DamageLocationChange> lastLocations = new HashMap<>();
         Entity context = target;
-        boolean detailsStarted = false;
         for (int i = start; i < end; i++) {
             Report report = reports.get(i);
             RollValues roll = findRoll(reports, i, i + 1);

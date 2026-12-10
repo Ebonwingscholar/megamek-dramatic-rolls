@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
+import java.awt.Rectangle;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Vector;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 
@@ -49,6 +51,25 @@ import megamek.common.units.Tank;
 import org.junit.jupiter.api.Test;
 
 class DiceRevealQueueControllerTest {
+
+    @Test
+    void stacksAndAggregatesDamageCallouts() {
+        Rectangle section = new Rectangle(30, 20, 200, 150);
+        assertTrue(DiceRevealDialog.badgeDockLeft(new Rectangle(35, 40, 30, 30), section));
+        assertFalse(DiceRevealDialog.badgeDockLeft(new Rectangle(115, 40, 30, 30), section));
+        assertEquals(List.of(81, 104, 127), DiceRevealDialog.layoutBadgeRows(List.of(90, 90, 90), 146));
+        assertEquals(List.of(0, 81), DiceRevealDialog.layoutBadgeRows(List.of(0, 100), 100));
+        List<DiceRevealStep.DamageLocationChange> changes = List.of(
+              new DiceRevealStep.DamageLocationChange(1, "CT", false, 5, 0, false, false, 10, 5, 10, 10),
+              new DiceRevealStep.DamageLocationChange(1, "CT", false, 2, 1, true, false, 5, 3, 10, 9),
+              new DiceRevealStep.DamageLocationChange(1, "CT", true, 4, 0, false, false, 8, 4, 10, 10));
+        var result = DiceRevealDialog.aggregateBadgeDamage(changes);
+        assertEquals(new DiceRevealDialog.BadgeDamage(8, true, true),
+              result.get(new DiceRevealDialog.HitLocation(1, false, "CT")));
+        assertEquals(new DiceRevealDialog.BadgeDamage(4, false, false),
+              result.get(new DiceRevealDialog.HitLocation(1, true, "CT")));
+        assertEquals("-8 IS CRIT", DiceRevealDialog.badgeLabel(new DiceRevealDialog.BadgeDamage(8, true, true)));
+    }
 
     @Test
     void advancesSubstepsInPlaceAndAppendsOnlyLandedResults() throws Exception {
@@ -91,6 +112,48 @@ class DiceRevealQueueControllerTest {
                 dialog.dispose();
             }
         });
+    }
+
+    @Test
+    void updatesCheckCardForEachRoll() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless(), "Dice Reveal dialog needs a display");
+        SwingUtilities.invokeAndWait(() -> {
+            ClientGUI clientGUI = mock(ClientGUI.class);
+            Game game = mock(Game.class);
+            when(game.getOptions()).thenReturn(mock(GameOptions.class));
+            DiceRevealDialog dialog = new DiceRevealDialog(clientGUI, game, () -> { }, () -> { });
+            try {
+                DiceRevealStep check = new DiceRevealStep("Pilot", 2, "Piloting Skill Roll", 5, 2, 2, false,
+                      "Pilot", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                      DiceRevealStep.Kind.EVENT, "Piloting Skill Roll", "First check fails");
+                DiceRevealStep roll = new DiceRevealStep("Pilot", 2, "[PILOT]", 8, 5, 4, true,
+                      "Pilot", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                      DiceRevealStep.Kind.EVENT, "[PILOT]", "Second check succeeds");
+                dialog.showCard(List.of(check, roll), 1, 1);
+                JButton next = findComponent(dialog, JButton.class, Messages.getString("DiceRevealDialog.nextButton"));
+                next.doClick();
+                assertTrue(hasLabel(dialog, "First check fails"));
+                next.doClick();
+                assertTrue(hasLabel(dialog, Messages.getString("DiceRevealDialog.targetNumber", 8)));
+                next.doClick();
+                assertTrue(hasLabel(dialog, "Second check succeeds"));
+                assertFalse(hasLabel(dialog, "First check fails"));
+            } finally {
+                dialog.dispose();
+            }
+        });
+    }
+
+    private static boolean hasLabel(Container root, String text) {
+        for (Component component : root.getComponents()) {
+            if (component instanceof JLabel label && label.getText() != null && label.getText().contains(text)) {
+                return true;
+            }
+            if (component instanceof Container container && hasLabel(container, text)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static <T extends Component> T findComponent(Container root, Class<T> type, String buttonText) {
@@ -157,19 +220,34 @@ class DiceRevealQueueControllerTest {
         List<Report> reports = new ArrayList<>();
         addWeaponAttack(reports, "Laser", 2);
         reports.add(reportWithText(3900, "Piloting Rolls"));
-        reports.add(reportWithText(2180, "<a href='#entity:2'>Target</a> must make a piloting skill check"));
-        reports.add(reportWithText(2185, "Needs 5, rolls <span title='rolls: 2, 2'>4</span>: falls"));
+        reports.add(reportWithText(2280, "<a href='#entity:2'>Target</a> must make two piloting rolls"));
+        reports.add(reportWithText(2285, "The base target is 5"));
+        reports.add(reportWithText(2291, "Roll #1:"));
+        reports.add(reportWithText(2299, "Needs 5, rolls <span title='rolls: 2, 2'>4</span>: falls"));
+        reports.add(reportWithText(2310, "Target falls"));
+        reports.add(reportWithText(6065, "<a href='#entity:2'>Target</a> takes 5 damage to CT"));
+        reports.add(armorRemainingReport(5));
+        reports.add(reportWithText(2291, "Roll #2:"));
+        reports.add(reportWithText(2299, "Needs 8, rolls <span title='rolls: 5, 4'>9</span>: succeeds"));
         reports.add(reportWithText(3901, "Consciousness Rolls"));
         reports.add(reportWithText(6030, "<a href='#entity:2'>Target</a> needs a 5 to stay conscious, "
               + "rolls <span title='rolls: 3, 3'>6</span>"));
 
         List<List<DiceRevealStep>> cards = DiceRevealQueueController.extractCards(reports, game, java.util.Map.of());
-        assertEquals(3, cards.size());
+        assertEquals(4, cards.size());
         assertEquals(DiceRevealStep.Kind.ATTACK, cards.getFirst().getFirst().kind());
         assertEquals(DiceRevealStep.Kind.EVENT, cards.get(1).getFirst().kind());
-        assertEquals(DiceRevealStep.Kind.EVENT, cards.get(2).getFirst().kind());
-        assertEquals(5, cards.get(2).getFirst().targetNumber());
-        assertEquals(3, cards.get(2).getFirst().die1());
+        assertEquals("Piloting Skill Roll", cards.get(1).getFirst().actionName());
+        assertEquals(2, cards.get(1).getFirst().attackerUnitId());
+        assertEquals(5, cards.get(1).getFirst().targetNumber());
+        assertEquals(2, cards.get(1).getFirst().die1());
+        assertEquals(5, cards.get(1).getLast().damageChanges().getFirst().armorDamage());
+        assertEquals(8, cards.get(2).getFirst().targetNumber());
+        assertEquals(5, cards.get(2).getFirst().die1());
+        assertEquals(2, cards.get(2).getFirst().attackerUnitId());
+        assertEquals("Consciousness Check", cards.get(3).getFirst().actionName());
+        assertEquals(5, cards.get(3).getFirst().targetNumber());
+        assertEquals(3, cards.get(3).getFirst().die1());
     }
 
     @Test

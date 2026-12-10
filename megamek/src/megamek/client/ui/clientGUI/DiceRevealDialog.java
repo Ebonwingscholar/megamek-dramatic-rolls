@@ -24,12 +24,14 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
 import java.awt.Image;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.Window;
@@ -46,6 +48,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -89,6 +93,7 @@ public final class DiceRevealDialog extends JDialog {
     private static final MMLogger logger = MMLogger.create(DiceRevealDialog.class);
     private static final int ANIMATION_MILLIS = 500;
     private static final int TIMER_MILLIS = 50;
+    private static final int BADGE_HEIGHT = 19;
     private static final String IMAGE_PATH = "/megamek/client/images/dice/die_%d.png";
     private static final String SOUND_PATH = "/megamek/client/sounds/dice/dice-roll.wav";
 
@@ -221,9 +226,25 @@ public final class DiceRevealDialog extends JDialog {
         currentStep = step;
         if (step.hasRoll()) {
             hitDiagram.clearLocations();
-            targetLabel.setText(step.targetNumber() > 0
-                  ? step.eventLabel() + "  •  " + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber())
-                  : Messages.getString("DiceRevealDialog.targetNumber", currentCard.getFirst().targetNumber()));
+            if (isCheckCard()) {
+                String title = switch (step.eventLabel()) {
+                    case "[PSR]" -> Messages.getString("DiceRevealDialog.pilotingCheck");
+                    case "[PILOT]" -> Messages.getString("DiceRevealDialog.consciousnessCheck");
+                    default -> currentCard.getFirst().actionName();
+                };
+                Entity unit = game.getEntityFromAllSources(step.attackerUnitId());
+                attackerCard.setUnit(step.attackerName(), title, imageFor(clientGUI.getTilesetManager(), unit));
+                if (unit != null && (hitDiagram.target == null || unit.getId() != hitDiagram.target.getId())) {
+                    hitDiagram.displayTarget(unit, step, java.util.List.of());
+                }
+                targetLabel.setText(title + (step.targetNumber() > 0
+                      ? "  •  " + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()) : ""));
+            } else {
+                targetLabel.setText(step.targetNumber() > 0
+                      ? step.eventLabel() + "  •  " + Messages.getString("DiceRevealDialog.targetNumber",
+                      step.targetNumber())
+                      : Messages.getString("DiceRevealDialog.targetNumber", currentCard.getFirst().targetNumber()));
+            }
         }
         finalDie1 = step.die1();
         finalDie2 = step.die2();
@@ -256,6 +277,10 @@ public final class DiceRevealDialog extends JDialog {
     }
 
     private void finishSubstep() {
+        if (isCheckCard() && currentStep.hasRoll()) {
+            outcomeLabel.setText(formatHeadline(currentStep.combatHeadline()));
+            outcomeLabel.setForeground(eventColor(currentStep));
+        }
         String previous = damageSummaryArea.getText();
         updateDamageSummary(currentStep);
         String details = damageSummaryArea.getText();
@@ -273,6 +298,12 @@ public final class DiceRevealDialog extends JDialog {
             hitDiagram.revealLocations();
         }
         instructionLabel.setText(Messages.getString("DiceRevealDialog.nextRoll"));
+    }
+
+    private boolean isCheckCard() {
+        String title = currentCard.getFirst().actionName();
+        return Messages.getString("DiceRevealDialog.pilotingCheck").equals(title)
+              || Messages.getString("DiceRevealDialog.consciousnessCheck").equals(title);
     }
 
     private JPanel createContent() {
@@ -319,7 +350,7 @@ public final class DiceRevealDialog extends JDialog {
         rollPanel.add(result, BorderLayout.CENTER);
 
         hitDiagram.setBorder(BorderFactory.createTitledBorder(Messages.getString("DiceRevealDialog.targetDamage")));
-        hitDiagram.setPreferredSize(new Dimension(300, 540));
+        hitDiagram.setPreferredSize(new Dimension(410, 540));
         content.setPreferredSize(new Dimension(1040, 650));
         content.add(rollPanel, BorderLayout.CENTER);
         content.add(hitDiagram, BorderLayout.EAST);
@@ -781,10 +812,57 @@ public final class DiceRevealDialog extends JDialog {
         }
     }
 
+    static java.util.List<Integer> layoutBadgeRows(java.util.List<Integer> anchors, int height) {
+        java.util.List<Integer> rows = new ArrayList<>();
+        int next = 0;
+        for (int anchor : anchors) {
+            int y = Math.max(anchor - BADGE_HEIGHT / 2, next);
+            rows.add(y);
+            next = y + BADGE_HEIGHT + 4;
+        }
+        int bottom = Math.max(0, height - BADGE_HEIGHT);
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            int y = Math.max(0, Math.min(rows.get(i), bottom));
+            rows.set(i, y);
+            bottom = y - BADGE_HEIGHT - 4;
+        }
+        return rows;
+    }
+
+    static Map<HitLocation, BadgeDamage> aggregateBadgeDamage(
+          java.util.List<DiceRevealStep.DamageLocationChange> changes) {
+        Map<HitLocation, BadgeDamage> result = new LinkedHashMap<>();
+        for (DiceRevealStep.DamageLocationChange change : changes) {
+            int damage = change.armorDamage() + change.internalDamage();
+            if (damage > 0 || change.critical()) {
+                HitLocation location = new HitLocation(change.location(), change.rear(), change.locationName());
+                BadgeDamage previous = result.getOrDefault(location, new BadgeDamage(0, false, false));
+                result.put(location, new BadgeDamage(previous.amount() + damage,
+                      previous.internal() || change.internalDamage() > 0, previous.critical() || change.critical()));
+            }
+        }
+        return result;
+    }
+
+    static boolean badgeDockLeft(Rectangle location, Rectangle section) {
+        return location.getCenterX() < section.getCenterX();
+    }
+
+    static String badgeLabel(BadgeDamage damage) {
+        return ((damage.amount() > 0 ? "-" + damage.amount() : "")
+              + (damage.internal() ? " IS" : "") + (damage.critical() ? " CRIT" : "")).trim();
+    }
+
+    record HitLocation(int location, boolean rear, String locationName) {
+    }
+
+    record BadgeDamage(int amount, boolean internal, boolean critical) {
+    }
+
     private static final class HitDiagramPanel extends JPanel {
+        private static final int BADGE_MARGIN = 70;
         private final ArmorPanel armorPanel;
         private final JPanel diagramCards = new JPanel(new java.awt.CardLayout());
-        private final JPanel locationDamageBadges = new JPanel(new GridLayout(0, 2, 4, 4));
         private final JLabel unavailableLabel = new JLabel(
               Messages.getString("DiceRevealDialog.snapshotUnavailable"), SwingConstants.CENTER);
         private Entity target;
@@ -803,11 +881,16 @@ public final class DiceRevealDialog extends JDialog {
                 }
             };
             armorPanel.setFitToWindow(true);
-            locationDamageBadges.setOpaque(false);
-            locationDamageBadges.setVisible(false);
-            JPanel diagramCard = new JPanel(new BorderLayout(0, 4));
+            JPanel diagramCard = new JPanel(new BorderLayout()) {
+                @Override
+                protected void paintChildren(Graphics graphics) {
+                    super.paintChildren(graphics);
+                    paintCallouts(graphics);
+                }
+            };
+            diagramCard.setBorder(BorderFactory.createEmptyBorder(0, BADGE_MARGIN, 0, BADGE_MARGIN));
+            diagramCard.setBackground(new Color(0x171B21));
             diagramCard.add(armorPanel, BorderLayout.CENTER);
-            diagramCard.add(locationDamageBadges, BorderLayout.SOUTH);
             setMinimumSize(new Dimension(250, 300));
             setPreferredSize(new Dimension(270, 360));
             diagramCards.add(diagramCard, "diagram");
@@ -835,7 +918,6 @@ public final class DiceRevealDialog extends JDialog {
             if (!sameTarget) {
                 hitLocations = java.util.List.of();
             }
-            refreshLocationDamageBadges();
             snapshotEntity = copyEntity(target);
             if (snapshotEntity == null) {
                 ((java.awt.CardLayout) diagramCards.getLayout()).show(diagramCards, "unavailable");
@@ -854,15 +936,15 @@ public final class DiceRevealDialog extends JDialog {
                 showSnapshot(step.afterAttack());
             }
 
-            refreshLocationDamageBadges();
             armorPanel.repaint();
+            diagramCards.repaint();
         }
 
         private void clearLocations() {
             hitLocations = java.util.List.of();
             pendingHitLocations = java.util.List.of();
-            refreshLocationDamageBadges();
             armorPanel.repaint();
+            diagramCards.repaint();
         }
 
         private void showSnapshot(java.util.List<DiceRevealStep.LocationState> locations) {
@@ -921,38 +1003,82 @@ public final class DiceRevealDialog extends JDialog {
             g.dispose();
         }
 
-        private void refreshLocationDamageBadges() {
-            locationDamageBadges.removeAll();
-            Map<HitLocation, Integer> damageByLocation = new LinkedHashMap<>();
-            Set<HitLocation> criticalLocations = new HashSet<>();
-            for (DiceRevealStep.DamageLocationChange change : hitLocations) {
-                int damage = change.armorDamage() + change.internalDamage();
-                if (damage > 0 || change.critical()) {
-                    HitLocation hitLocation = new HitLocation(change.location(), change.rear(), change.locationName());
-                    damageByLocation.merge(hitLocation, damage, Integer::sum);
-                    if (change.critical()) {
-                        criticalLocations.add(hitLocation);
+        private void paintCallouts(Graphics graphics) {
+            if (hitLocations.isEmpty() || snapshotEntity == null) {
+                return;
+            }
+            Map<HitLocation, BadgeDamage> damageByLocation = aggregateBadgeDamage(hitLocations);
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setFont(g.getFont().deriveFont(Font.BOLD, 11f));
+            FontMetrics metrics = g.getFontMetrics();
+            double scale = armorPanel.getDisplayScale();
+            Rectangle[] sections = new Rectangle[2];
+            for (int location = 0; location < snapshotEntity.locations(); location++) {
+                for (int rear = 0; rear < 2; rear++) {
+                    Shape shape = armorPanel.getArmorLocationShape(location, rear == 1);
+                    if (shape != null) {
+                        Rectangle bounds = shape.getBounds();
+                        sections[rear] = sections[rear] == null ? bounds : sections[rear].union(bounds);
                     }
                 }
             }
-            for (Map.Entry<HitLocation, Integer> entry : damageByLocation.entrySet()) {
-                String label = entry.getKey().locationName() + (entry.getKey().rear() ? " (rear)" : "")
-                      + (entry.getValue() > 0 ? "  -" + entry.getValue() : "")
-                      + (criticalLocations.contains(entry.getKey()) ? "  CRIT" : "");
-                JLabel badge = new JLabel(label,
-                      SwingConstants.CENTER);
-                badge.setOpaque(true);
-                badge.setBackground(new Color(0x171B21));
-                badge.setForeground(Color.WHITE);
-                badge.setFont(badge.getFont().deriveFont(Font.BOLD, 11f));
-                badge.setBorder(BorderFactory.createCompoundBorder(
-                      BorderFactory.createLineBorder(new Color(0xFF827A), 1),
-                      BorderFactory.createEmptyBorder(3, 5, 3, 5)));
-                locationDamageBadges.add(badge);
+            java.util.List<Badge> badges = new ArrayList<>();
+            int fallbackDamage = 0;
+            boolean fallbackInternal = false;
+            boolean fallbackCritical = false;
+            for (Map.Entry<HitLocation, BadgeDamage> entry : damageByLocation.entrySet()) {
+                HitLocation location = entry.getKey();
+                BadgeDamage damage = entry.getValue();
+                Shape shape = armorPanel.getArmorLocationShape(location.location(), location.rear());
+                Rectangle section = sections[location.rear() ? 1 : 0];
+                if (shape == null || section == null || shape.getBounds().isEmpty()) {
+                    fallbackDamage += damage.amount();
+                    fallbackInternal |= damage.internal();
+                    fallbackCritical |= damage.critical();
+                    continue;
+                }
+                Rectangle bounds = shape.getBounds();
+                int x = armorPanel.getX() + (int) Math.round(bounds.getCenterX() * scale);
+                int y = armorPanel.getY() + (int) Math.round(bounds.getCenterY() * scale);
+                boolean left = badgeDockLeft(bounds, section);
+                badges.add(new Badge(x, y, left, damage));
             }
-            locationDamageBadges.setVisible(locationDamageBadges.getComponentCount() > 0);
-            locationDamageBadges.revalidate();
-            locationDamageBadges.repaint();
+            badges.sort(Comparator.comparingInt(Badge::y));
+            for (boolean left : new boolean[] { true, false }) {
+                java.util.List<Badge> column = badges.stream().filter(badge -> badge.left() == left).toList();
+                java.util.List<Integer> rows = layoutBadgeRows(column.stream().map(Badge::y).toList(),
+                      armorPanel.getParent().getHeight());
+                for (int i = 0; i < column.size(); i++) {
+                    Badge badge = column.get(i);
+                    int y = rows.get(i);
+                    String label = badgeLabel(badge.damage());
+                    int width = Math.min(BADGE_MARGIN - 4, metrics.stringWidth(label) + 10);
+                    int x = badge.left() ? armorPanel.getX() - width - 2
+                          : armorPanel.getX() + armorPanel.getWidth() + 2;
+                    g.setColor(badge.damage().internal() ? new Color(0xFF6258) : new Color(0xE2E5E8));
+                    g.setStroke(new BasicStroke(1f));
+                    g.drawLine(badge.left() ? x + width : x, y + BADGE_HEIGHT / 2, badge.x(), badge.y());
+                    paintBadge(g, x, y, width, label, badge.damage().internal());
+                }
+            }
+            if (fallbackDamage > 0 || fallbackCritical) {
+                BadgeDamage fallback = new BadgeDamage(fallbackDamage, fallbackInternal, fallbackCritical);
+                String label = badgeLabel(fallback);
+                int width = metrics.stringWidth(label) + 10;
+                paintBadge(g, armorPanel.getX() + (armorPanel.getWidth() - width) / 2, 0,
+                      width, label, fallback.internal());
+            }
+            g.dispose();
+        }
+
+        private static void paintBadge(Graphics2D g, int x, int y, int width, String label, boolean internal) {
+            g.setColor(new Color(0x171B21));
+            g.fillRoundRect(x, y, width, BADGE_HEIGHT, 8, 8);
+            g.setColor(internal ? new Color(0xFF6258) : new Color(0xE2E5E8));
+            g.drawRoundRect(x, y, width, BADGE_HEIGHT, 8, 8);
+            g.setColor(Color.WHITE);
+            g.drawString(label, x + (width - g.getFontMetrics().stringWidth(label)) / 2,
+                  y + (BADGE_HEIGHT - g.getFontMetrics().getHeight()) / 2 + g.getFontMetrics().getAscent());
         }
 
         private static void paintExteriorOutline(Graphics2D graphics, Shape shape) {
@@ -971,7 +1097,7 @@ public final class DiceRevealDialog extends JDialog {
             return strokeArea;
         }
 
-        private record HitLocation(int location, boolean rear, String locationName) {
+        private record Badge(int x, int y, boolean left, BadgeDamage damage) {
         }
 
         @Override
