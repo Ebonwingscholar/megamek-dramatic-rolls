@@ -31,6 +31,7 @@ import java.awt.Container;
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -85,6 +86,17 @@ class DiceRevealQueueControllerTest {
     }
 
     @Test
+    void positionsPillsInsideLocationBoundsWithClearanceFromValues() {
+        Rectangle polygon = new Rectangle(20, 10, 22, 80);
+        Rectangle value = new Rectangle(25, 30, 12, 12);
+        Rectangle above = DiceRevealDialog.placeBadge(new Point(39, 29), 30, 16, polygon, value);
+        assertTrue(above.x >= polygon.x && above.x + above.width <= polygon.x + polygon.width);
+        assertTrue(above.y + above.height + 2 <= value.y);
+        Rectangle below = DiceRevealDialog.placeBadge(new Point(22, 43), 20, 16, polygon, value);
+        assertTrue(below.y >= value.y + value.height + 2);
+    }
+
+    @Test
     void labelAnchorsFollowDiagramTranslationsAndAvoidArmorValues() {
         JPanel component = new JPanel() {
             @Override
@@ -103,6 +115,10 @@ class DiceRevealQueueControllerTest {
             assertNotEquals(front, map.getArmorValueAnchor(Mek.LOC_CENTER_TORSO, false));
             assertNotEquals(front, rear);
             assertNotEquals(front, internal);
+            assertNotNull(map.getLocationShape(Mek.LOC_LEFT_TORSO, false, false));
+            assertNotNull(map.getLocationValueBounds(Mek.LOC_LEFT_TORSO, false, false));
+            assertNotNull(map.getLocationShape(Mek.LOC_LEFT_TORSO, false, true));
+            assertNotNull(map.getLocationValueBounds(Mek.LOC_LEFT_TORSO, false, true));
             map.getContentGroup().translate(17, 23);
             assertEquals(new Point(front.x + 17, front.y + 23),
                   map.getLocationLabelAnchor(Mek.LOC_CENTER_TORSO, false, false));
@@ -182,17 +198,52 @@ class DiceRevealQueueControllerTest {
                       DiceRevealStep.Kind.EVENT, "[PILOT]", "Second check succeeds");
                 dialog.showCard(List.of(check, roll), 1, 1);
                 JButton next = findComponent(dialog, JButton.class, Messages.getString("DiceRevealDialog.nextButton"));
+                JLabel banner = findLabel(dialog, Messages.getString("DiceRevealDialog.targetNumber", 5));
+                assertNotNull(banner);
+                assertFalse(banner.isOpaque());
+                List<Component> unitCards = new ArrayList<>();
+                collectUnitCards(dialog, unitCards);
+                assertEquals(2, unitCards.size());
+                assertTrue(unitCards.getFirst().isVisible());
+                assertFalse(unitCards.getLast().isVisible());
                 next.doClick();
-                assertTrue(hasLabel(dialog, "First check fails"));
+                assertTrue(hasLabel(dialog, "Pilot fails Piloting Skill Roll"));
+                assertTrue(findComponent(dialog, JTextArea.class, null).getText().contains("First check fails"));
                 next.doClick();
                 assertTrue(hasLabel(dialog, Messages.getString("DiceRevealDialog.targetNumber", 8)));
                 next.doClick();
-                assertTrue(hasLabel(dialog, "Second check succeeds"));
-                assertFalse(hasLabel(dialog, "First check fails"));
+                assertTrue(hasLabel(dialog, "Pilot passes Consciousness Check"));
+                assertFalse(hasLabel(dialog, "Pilot fails Piloting Skill Roll"));
+                assertTrue(findComponent(dialog, JTextArea.class, null).getText().contains("Second check succeeds"));
             } finally {
                 dialog.dispose();
             }
         });
+    }
+
+    private static void collectUnitCards(Container root, List<Component> cards) {
+        for (Component component : root.getComponents()) {
+            if (component.getClass().getSimpleName().equals("UnitImageCard")) {
+                cards.add(component);
+            } else if (component instanceof Container container) {
+                collectUnitCards(container, cards);
+            }
+        }
+    }
+
+    private static JLabel findLabel(Container root, String text) {
+        for (Component component : root.getComponents()) {
+            if (component instanceof JLabel label && label.getText() != null && label.getText().contains(text)) {
+                return label;
+            }
+            if (component instanceof Container container) {
+                JLabel label = findLabel(container, text);
+                if (label != null) {
+                    return label;
+                }
+            }
+        }
+        return null;
     }
 
     private static boolean hasLabel(Container root, String text) {
