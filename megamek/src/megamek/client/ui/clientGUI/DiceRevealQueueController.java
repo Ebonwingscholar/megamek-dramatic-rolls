@@ -45,7 +45,8 @@ public final class DiceRevealQueueController {
     private static final Pattern ENTITY_LINK = Pattern.compile("#entity:(\\d+)");
     private static final Pattern ROLL_TOOLTIP = Pattern.compile(
           "rolls:\\s*(\\d+)(?:\\s*,\\s*(\\d+))?", Pattern.CASE_INSENSITIVE);
-    private static final Pattern TARGET_NUMBER = Pattern.compile("needs\\s+(?:a\\s+)?(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TARGET_NUMBER = Pattern.compile("needs\\s+(?:a\\s+)?([+-]?\\d+)",
+          Pattern.CASE_INSENSITIVE);
     private static final Pattern DAMAGE_AMOUNT = Pattern.compile(
           "(?:takes\\s+(\\d+)\\s+damage|([0-9]+)\\s+internal damage)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ARMOR_REMAINING = Pattern.compile(
@@ -296,7 +297,7 @@ public final class DiceRevealQueueController {
                               extractActionName(report.text()),
                               Integer.parseInt(targetMatcher.group(1)),
                               Integer.parseInt(rollMatcher.group(1)),
-                              Integer.parseInt(rollMatcher.group(2)),
+                              rollMatcher.group(2) == null ? 0 : Integer.parseInt(rollMatcher.group(2)),
                               reports, reports.indexOf(rollReport), end));
                         addedAttack = true;
                     }
@@ -347,7 +348,7 @@ public final class DiceRevealQueueController {
                               extractActionName(weaponText),
                               Integer.parseInt(targetMatcher.group(1)),
                               Integer.parseInt(rollMatcher.group(1)),
-                              Integer.parseInt(rollMatcher.group(2)),
+                              rollMatcher.group(2) == null ? 0 : Integer.parseInt(rollMatcher.group(2)),
                               reports, diceReportIndex(reports, i, end), end));
                     }
                 }

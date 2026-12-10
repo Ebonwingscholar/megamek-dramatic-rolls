@@ -168,9 +168,9 @@ public final class DiceRevealDialog extends JDialog {
         }
         Dimension limit = new Dimension(Math.max(1, (int) (available.width * 0.9)),
               Math.max(1, (int) (available.height * 0.9)));
-        Dimension minimum = boundedSize(new Dimension(960, 460), limit);
+        Dimension minimum = boundedSize(new Dimension(960, 540), limit);
         setMinimumSize(minimum);
-        setPreferredSize(previousSize == null ? boundedSize(new Dimension(1180, 520), limit) : previousSize);
+        setPreferredSize(previousSize == null ? boundedSize(new Dimension(1180, 610), limit) : previousSize);
         pack();
         setLocationRelativeTo(clientGUI.getFrame());
     }
@@ -191,17 +191,15 @@ public final class DiceRevealDialog extends JDialog {
         boolean hasRoll = step.hasRoll();
         boolean eventStep = step.kind() == DiceRevealStep.Kind.EVENT;
         progressLabel.setText(Messages.getString("DiceRevealDialog.progress", index, total));
-        targetLabel.setText(eventStep ? step.eventLabel() + (step.targetNumber() > 0
+        targetLabel.setText(eventStep ? step.eventLabel() + (hasTargetNumber(step)
               ? "  •  " + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()) : "")
               : Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()));
         boolean checkCard = isCheckCard();
-        targetLabel.setOpaque(eventStep && !checkCard);
-        targetLabel.setBorder(eventStep && !checkCard ? BorderFactory.createCompoundBorder(
-              BorderFactory.createLineBorder(eventColor(step), 1),
-              BorderFactory.createEmptyBorder(4, 10, 4, 10)) : null);
-        targetLabel.setBackground(new Color(0xEEF1F4));
-        targetLabel.setForeground(eventStep && !checkCard ? eventColor(step) : new Color(0xF2F2F2));
+        targetLabel.setOpaque(false);
+        targetLabel.setBorder(null);
+        targetLabel.setForeground(new Color(0xF2F2F2));
         outcomeLabel.setText(" ");
+        outcomeLabel.setVisible(eventStep);
         instructionLabel.setText(hasRoll ? Messages.getString("DiceRevealDialog.revealRoll")
               : Messages.getString("DiceRevealDialog.nextRoll"));
         finalDie1 = step.die1();
@@ -212,11 +210,13 @@ public final class DiceRevealDialog extends JDialog {
         secondDie.setVisible(step.hasSecondDie());
         firstDie.setFace(randomFace(0));
         secondDie.setFace(randomFace(firstDie.face()));
+        setDiceOutcome(null);
 
         Entity attacker = game.getEntityFromAllSources(step.attackerUnitId());
         Entity target = game.getEntityFromAllSources(step.targetUnitId());
         TilesetManager tilesetManager = clientGUI.getTilesetManager();
-        attackerCard.setUnit(step.attackerName(), step.actionName(),
+        attackerCard.setUnit(step.attackerName(), eventStep && step.actionName().equals(step.eventLabel())
+              ? "" : step.actionName(),
               imageFor(tilesetManager, attacker));
         targetCard.setUnit(eventStep || target == null ? "" : target.getShortName(),
               "", eventStep ? null : imageFor(tilesetManager, target));
@@ -249,6 +249,7 @@ public final class DiceRevealDialog extends JDialog {
         currentStep = step;
         if (step.hasRoll()) {
             hitDiagram.clearLocations();
+            setDiceOutcome(null);
             if (isCheckCard()) {
                 outcomeLabel.setText(" ");
                 String title = switch (step.eventLabel()) {
@@ -261,10 +262,10 @@ public final class DiceRevealDialog extends JDialog {
                 if (unit != null && (hitDiagram.target == null || unit.getId() != hitDiagram.target.getId())) {
                     hitDiagram.displayTarget(unit, step, java.util.List.of());
                 }
-                targetLabel.setText(title + (step.targetNumber() > 0
+                targetLabel.setText(title + (hasTargetNumber(step)
                       ? "  •  " + Messages.getString("DiceRevealDialog.targetNumber", step.targetNumber()) : ""));
             } else {
-                targetLabel.setText(step.targetNumber() > 0
+                targetLabel.setText(hasTargetNumber(step)
                       ? step.eventLabel() + "  •  " + Messages.getString("DiceRevealDialog.targetNumber",
                       step.targetNumber())
                       : Messages.getString("DiceRevealDialog.targetNumber", currentCard.getFirst().targetNumber()));
@@ -343,7 +344,12 @@ public final class DiceRevealDialog extends JDialog {
         unitDiceRow.add(attackerCard, unitConstraints);
         dicePanel.add(firstDie);
         dicePanel.add(secondDie);
-        unitDiceRow.add(dicePanel, unitConstraints);
+        JPanel diceColumn = new JPanel(new BorderLayout());
+        diceColumn.add(dicePanel, BorderLayout.CENTER);
+        targetLabel.setFont(targetLabel.getFont().deriveFont(Font.BOLD, 18f));
+        targetLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        diceColumn.add(targetLabel, BorderLayout.SOUTH);
+        unitDiceRow.add(diceColumn, unitConstraints);
         unitDiceRow.add(targetCard, unitConstraints);
         JPanel header = new JPanel(new BorderLayout());
         header.add(progressLabel, BorderLayout.NORTH);
@@ -352,11 +358,8 @@ public final class DiceRevealDialog extends JDialog {
 
         JPanel result = new JPanel(new BorderLayout(4, 8));
         JPanel headline = new JPanel(new GridLayout(0, 1, 2, 2));
-        targetLabel.setFont(targetLabel.getFont().deriveFont(Font.BOLD, 22f));
-        targetLabel.setHorizontalAlignment(SwingConstants.CENTER);
         outcomeLabel.setFont(outcomeLabel.getFont().deriveFont(Font.BOLD, 24f));
         outcomeLabel.setHorizontalAlignment(SwingConstants.CENTER);
-        headline.add(targetLabel);
         headline.add(outcomeLabel);
         JPanel headlineBlock = new JPanel(new BorderLayout(0, 3));
         headlineBlock.add(headline, BorderLayout.NORTH);
@@ -593,6 +596,10 @@ public final class DiceRevealDialog extends JDialog {
         firstDie.setFace(finalDie1);
         secondDie.setFace(finalDie2);
         landed = true;
+        if (currentStep != null) {
+            setDiceOutcome(currentStep.kind() == DiceRevealStep.Kind.ATTACK
+                  ? currentStep.hit() : checkPassed(currentStep));
+        }
         instructionLabel.setText(Messages.getString("DiceRevealDialog.nextRoll"));
         if (currentStep != null) {
             if (substepIndex > 0) {
@@ -600,10 +607,9 @@ public final class DiceRevealDialog extends JDialog {
             } else {
                 if (isCheckCard()) {
                     showCheckOutcome(currentStep);
-                } else {
+                } else if (currentStep.kind() == DiceRevealStep.Kind.EVENT) {
                     outcomeLabel.setText(formatHeadline(currentStep.combatHeadline()));
-                    outcomeLabel.setForeground(currentStep.kind() == DiceRevealStep.Kind.EVENT
-                          ? eventColor(currentStep) : currentStep.hit() ? new Color(0x247A38) : new Color(0xA52A2A));
+                    outcomeLabel.setForeground(eventColor(currentStep));
                 }
                 updateDamageSummary(currentStep);
                 hitDiagram.revealLocations();
@@ -626,21 +632,35 @@ public final class DiceRevealDialog extends JDialog {
         return "<html><div style='width: 520px; text-align: center;'>" + escaped + "</div></html>";
     }
 
+    private static boolean hasTargetNumber(DiceRevealStep step) {
+        return step.kind() == DiceRevealStep.Kind.ATTACK || step.targetNumber() != 0
+              || step.eventText().matches("(?is).*\\bneeds\\s+(?:a\\s+)?[+-]?\\d+.*");
+    }
+
+    private static Boolean checkPassed(DiceRevealStep step) {
+        String text = step.eventText().toLowerCase(Locale.ROOT);
+        return text.matches("(?s).*\\b(fails?|failed|failure|falls?|unconscious|blacks out|misses|missed)\\b.*") ? false
+              : text.matches("(?s).*\\b(success|successful|succeeds?|passes?|passed|hits|avoids)\\b.*") ? true
+              : hasTargetNumber(step) && step.hasRoll() ? step.die1() + step.die2() >= step.targetNumber() : null;
+    }
+
     private void showCheckOutcome(DiceRevealStep step) {
         String title = switch (step.eventLabel()) {
             case "[PSR]" -> Messages.getString("DiceRevealDialog.pilotingCheck");
             case "[PILOT]" -> Messages.getString("DiceRevealDialog.consciousnessCheck");
             default -> currentCard.getFirst().actionName();
         };
-        String text = step.eventText().toLowerCase(Locale.ROOT);
-        Boolean passed = text.matches("(?s).*\\b(fails?|failed|failure|falls?|unconscious)\\b.*") ? false
-              : text.matches("(?s).*\\b(success|successful|succeeds?|passes?|passed)\\b.*") ? true
-              : step.targetNumber() > 0 && step.hasRoll() ? step.die1() + step.die2() >= step.targetNumber() : null;
+        Boolean passed = checkPassed(step);
         String key = passed == null ? "DiceRevealDialog.checkResult"
               : passed ? "DiceRevealDialog.checkPassed" : "DiceRevealDialog.checkFailed";
         outcomeLabel.setText(formatHeadline(Messages.getString(key, step.attackerName(), title)));
         outcomeLabel.setForeground(passed == null ? new Color(0xF0F0F0)
               : passed ? new Color(0x3DD68C) : new Color(0xFF6B6B));
+    }
+
+    private void setDiceOutcome(Boolean passed) {
+        firstDie.setOutcome(passed);
+        secondDie.setOutcome(passed);
     }
 
     private void stopAnimation() {
@@ -788,8 +808,9 @@ public final class DiceRevealDialog extends JDialog {
         }
     }
 
-    private static final class DieView extends JPanel {
+    static final class DieView extends JPanel {
         private int face = 1;
+        private Boolean outcome;
         private final Map<Integer, BufferedImage> images = new HashMap<>();
 
         private DieView() {
@@ -813,8 +834,17 @@ public final class DiceRevealDialog extends JDialog {
             return face;
         }
 
+        Boolean outcome() {
+            return outcome;
+        }
+
         private void setFace(int face) {
             this.face = face;
+            repaint();
+        }
+
+        private void setOutcome(Boolean outcome) {
+            this.outcome = outcome;
             repaint();
         }
 
@@ -824,6 +854,12 @@ public final class DiceRevealDialog extends JDialog {
             BufferedImage image = images.get(face);
             if (image != null) {
                 graphics.drawImage(image, 0, 0, getWidth(), getHeight(), null);
+                if (outcome != null) {
+                    Graphics2D tint = (Graphics2D) graphics.create();
+                    tint.setColor(outcome ? new Color(61, 214, 140, 55) : new Color(255, 107, 107, 55));
+                    tint.fillRoundRect(4, 4, getWidth() - 8, getHeight() - 8, 16, 16);
+                    tint.dispose();
+                }
                 return;
             }
             Graphics2D g = (Graphics2D) graphics.create();
@@ -833,6 +869,10 @@ public final class DiceRevealDialog extends JDialog {
             int y = (getHeight() - size) / 2;
             g.setColor(new Color(0xF5F5F3));
             g.fillRoundRect(x, y, size, size, 16, 16);
+            if (outcome != null) {
+                g.setColor(outcome ? new Color(61, 214, 140, 55) : new Color(255, 107, 107, 55));
+                g.fillRoundRect(x, y, size, size, 16, 16);
+            }
             g.setColor(new Color(0x363C46));
             g.setStroke(new BasicStroke(3f));
             g.drawRoundRect(x, y, size, size, 16, 16);

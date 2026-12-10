@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.mockito.Mockito.mock;
@@ -102,12 +103,12 @@ class DiceRevealQueueControllerTest {
 
     @Test
     void boundsDialogSizeToAvailableArea() {
-        assertEquals(new Dimension(1180, 520),
-              DiceRevealDialog.boundedSize(new Dimension(1180, 520), new Dimension(1440, 900)));
+        assertEquals(new Dimension(1180, 610),
+              DiceRevealDialog.boundedSize(new Dimension(1180, 610), new Dimension(1440, 900)));
         assertEquals(new Dimension(720, 450),
-              DiceRevealDialog.boundedSize(new Dimension(1180, 520), new Dimension(720, 450)));
+              DiceRevealDialog.boundedSize(new Dimension(1180, 610), new Dimension(720, 450)));
         assertEquals(new Dimension(720, 450),
-              DiceRevealDialog.boundedSize(new Dimension(960, 460), new Dimension(720, 450)));
+              DiceRevealDialog.boundedSize(new Dimension(960, 540), new Dimension(720, 450)));
     }
 
     @Test
@@ -120,14 +121,14 @@ class DiceRevealQueueControllerTest {
             DiceRevealDialog first = new DiceRevealDialog(clientGUI, game, () -> { }, () -> { });
             Dimension limit = new Dimension((int) (first.getGraphicsConfiguration().getBounds().width * 0.9),
                   (int) (first.getGraphicsConfiguration().getBounds().height * 0.9));
-            assertEquals(DiceRevealDialog.boundedSize(new Dimension(1180, 520), limit), first.getSize());
-            first.setSize(new Dimension(limit.width + 10, Math.min(480, limit.height)));
+            assertEquals(DiceRevealDialog.boundedSize(new Dimension(1180, 610), limit), first.getSize());
+            first.setSize(new Dimension(limit.width + 10, Math.min(560, limit.height)));
             Dimension resized = first.getSize();
             first.dispose();
             DiceRevealDialog reopened = new DiceRevealDialog(clientGUI, game, () -> { }, () -> { }, resized);
             try {
                 assertEquals(resized, reopened.getSize());
-                assertEquals(DiceRevealDialog.boundedSize(new Dimension(960, 460), limit), reopened.getMinimumSize());
+                assertEquals(DiceRevealDialog.boundedSize(new Dimension(960, 540), limit), reopened.getMinimumSize());
             } finally {
                 reopened.dispose();
             }
@@ -199,22 +200,57 @@ class DiceRevealQueueControllerTest {
                 dialog.showCard(List.of(attack, text, moreText, roll), 1, 1);
                 JButton next = findComponent(dialog, JButton.class, Messages.getString("DiceRevealDialog.nextButton"));
                 JTextArea details = findComponent(dialog, JTextArea.class, null);
+                JLabel targetNumber = findLabel(dialog, "Target number: 5");
+                assertNotNull(targetNumber);
+                assertEquals(java.awt.BorderLayout.SOUTH,
+                      ((java.awt.BorderLayout) targetNumber.getParent().getLayout()).getConstraints(targetNumber));
+                DiceRevealDialog.DieView die = findComponent(dialog, DiceRevealDialog.DieView.class, null);
+                assertNull(die.outcome());
                 next.doClick();
+                assertEquals(Boolean.TRUE, die.outcome());
+                assertFalse(hasLabel(dialog, "Attacker hits Target with Laser"));
                 assertEquals("Critical hit\nWeapon damaged", details.getText());
                 next.doClick();
                 assertEquals("Critical hit\nWeapon damaged", details.getText());
+                assertNull(die.outcome());
                 next.doClick();
+                assertEquals(Boolean.FALSE, die.outcome());
                 assertEquals("Critical hit\nWeapon damaged\nPiloting check failed", details.getText());
                 assertEquals(0, advances[0]);
                 next.doClick();
                 assertEquals(1, advances[0]);
                 dialog.showCard(List.of(text, moreText, roll), 1, 1);
+                assertFalse(findLabel(dialog, "[CRIT]").isOpaque());
                 assertEquals("Critical hit\nWeapon damaged", details.getText());
                 assertEquals(1, advances[0]);
             } finally {
                 dialog.dispose();
             }
         });
+    }
+
+    @Test
+    void negativeAndZeroTargetsKeepCriticalAndExplosionInAttackCard() {
+        Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        for (String number : List.of("-1", "0", "+1")) {
+            List<Report> reports = new ArrayList<>();
+            addWeaponAttack(reports, "Laser", 2);
+            reports.set(1, reportWithText(3150, "needs " + number + ", modifiers -4"));
+            reports.add(reportWithText(6305, "Critical hit on CT."));
+            reports.add(reportWithText(6310, "Roll is 12;"));
+            reports.add(reportWithText(6390, "*** Ammo EXPLODES! 10 DAMAGE! ***"));
+            addWeaponAttack(reports, "Next Laser", 2);
+            List<List<DiceRevealStep>> cards = DiceRevealQueueController.extractCards(reports, game, java.util.Map.of());
+            assertEquals(2, cards.size());
+            assertEquals(Integer.parseInt(number), cards.getFirst().getFirst().targetNumber());
+            assertTrue(cards.getFirst().getFirst().hit());
+            assertTrue(cards.getFirst().stream().anyMatch(step -> step.eventText().contains("Critical hit")));
+            assertTrue(cards.getFirst().stream().anyMatch(step -> step.eventText().contains("Roll is 12")));
+            assertTrue(cards.getFirst().stream().anyMatch(step -> step.eventText().contains("EXPLODES")));
+            assertEquals("Next Laser", cards.getLast().getFirst().actionName());
+        }
     }
 
     @Test
