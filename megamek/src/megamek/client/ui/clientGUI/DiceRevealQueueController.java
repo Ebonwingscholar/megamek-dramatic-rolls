@@ -17,6 +17,7 @@
 
 package megamek.client.ui.clientGUI;
 
+import java.awt.Dimension;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -85,6 +86,7 @@ public final class DiceRevealQueueController {
     private final ClientGUI clientGUI;
     private final Deque<List<DiceRevealStep>> steps = new ArrayDeque<>();
     private DiceRevealDialog dialog;
+    private Dimension dialogSize;
     private int trackedRound = -1;
     private int trackedReportCount;
     private Map<Integer, TargetDamageState> phaseStart = Map.of();
@@ -125,8 +127,7 @@ public final class DiceRevealQueueController {
     public void dispose() {
         steps.clear();
         if (dialog != null) {
-            dialog.dispose();
-            dialog = null;
+            closeDialog();
         }
     }
 
@@ -147,7 +148,7 @@ public final class DiceRevealQueueController {
         steps.addAll(newSteps);
         totalSteps += newSteps.size();
         if (dialog == null || !dialog.isDisplayable()) {
-            dialog = new DiceRevealDialog(clientGUI, game, this::advance, this::skipAll);
+            dialog = new DiceRevealDialog(clientGUI, game, this::advance, this::skipAll, dialogSize);
         }
         if (!dialog.isVisible()) {
             dialog.setVisible(true);
@@ -159,8 +160,7 @@ public final class DiceRevealQueueController {
         List<DiceRevealStep> next = steps.pollFirst();
         if (next == null) {
             if (dialog != null) {
-                dialog.dispose();
-                dialog = null;
+                closeDialog();
             }
             displayedSteps = 0;
             totalSteps = 0;
@@ -178,9 +178,14 @@ public final class DiceRevealQueueController {
         displayedSteps = 0;
         totalSteps = 0;
         if (dialog != null) {
-            dialog.dispose();
-            dialog = null;
+            closeDialog();
         }
+    }
+
+    private void closeDialog() {
+        dialogSize = dialog.getSize();
+        dialog.dispose();
+        dialog = null;
     }
 
     static List<DiceRevealStep> extractSteps(List<Report> reports, Game game) {

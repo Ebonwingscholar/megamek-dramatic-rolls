@@ -135,6 +135,10 @@ public final class DiceRevealDialog extends JDialog {
     private Action previousOwnerEscapeAction;
 
     public DiceRevealDialog(ClientGUI clientGUI, Game game, Runnable advance, Runnable skipAll) {
+        this(clientGUI, game, advance, skipAll, null);
+    }
+
+    DiceRevealDialog(ClientGUI clientGUI, Game game, Runnable advance, Runnable skipAll, Dimension previousSize) {
         super(clientGUI.getFrame(), Messages.getString("DiceRevealDialog.title"), ModalityType.MODELESS);
         this.clientGUI = clientGUI;
         this.game = game;
@@ -157,10 +161,22 @@ public final class DiceRevealDialog extends JDialog {
         setContentPane(createContent());
         getRootPane().setDefaultButton(nextButton);
         installKeyBindings();
-        setMinimumSize(new Dimension(980, 600));
-        setPreferredSize(new Dimension(1040, 650));
+        Rectangle available = getGraphicsConfiguration().getBounds();
+        Window owner = getOwner();
+        if (owner != null && owner.isShowing()) {
+            available = available.intersection(owner.getBounds());
+        }
+        Dimension limit = new Dimension(Math.max(1, (int) (available.width * 0.9)),
+              Math.max(1, (int) (available.height * 0.9)));
+        Dimension minimum = boundedSize(new Dimension(960, 460), limit);
+        setMinimumSize(minimum);
+        setPreferredSize(previousSize == null ? boundedSize(new Dimension(1180, 520), limit) : previousSize);
         pack();
         setLocationRelativeTo(clientGUI.getFrame());
+    }
+
+    static Dimension boundedSize(Dimension size, Dimension limit) {
+        return new Dimension(Math.min(size.width, limit.width), Math.min(size.height, limit.height));
     }
 
     public void showCard(java.util.List<DiceRevealStep> card, int index, int total) {
@@ -878,17 +894,11 @@ public final class DiceRevealDialog extends JDialog {
     record BadgeDamage(int amount, boolean critical) {
     }
 
-    static Rectangle placeBadge(Point anchor, int width, int height, Rectangle location, Rectangle value) {
+    static Rectangle placeBadge(Point anchor, int width, int height, Rectangle value) {
         int x = anchor.x - width / 2;
-        if (location != null && location.width > 0) {
-            width = Math.min(width, location.width);
-            x = Math.max(location.x, Math.min(anchor.x - width / 2, location.x + location.width - width));
-        }
         int y = anchor.y - height / 2;
-        if (value != null && y < value.y + value.height + 2 && y + height > value.y - 2) {
-            int above = value.y - 2 - height;
-            int below = value.y + value.height + 2;
-            y = Math.abs(y - above) <= Math.abs(y - below) ? above : below;
+        if (value != null) {
+            y = Math.min(y, value.y - 2 - height);
         }
         return new Rectangle(x, y, width, height);
     }
@@ -1043,9 +1053,9 @@ public final class DiceRevealDialog extends JDialog {
             Graphics2D g = (Graphics2D) graphics.create();
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            g.setFont(g.getFont().deriveFont(Font.BOLD, 11f));
+            g.setFont(g.getFont().deriveFont(Font.BOLD, 12f));
             FontMetrics metrics = g.getFontMetrics();
-            int height = metrics.getHeight() + 3;
+            int height = Math.max(18, metrics.getHeight() + 4);
             double scale = armorPanel.getDisplayScale();
             int fallbackDamage = 0;
             boolean fallbackInternal = false;
@@ -1072,23 +1082,21 @@ public final class DiceRevealDialog extends JDialog {
                 BadgePaint damage = entry.getValue();
                 String label = badgeLabel(new BadgeDamage(damage.amount(), damage.critical()));
                 BadgeLocation location = damage.location();
-                Shape shape = armorPanel.getLocationShape(location.location(), location.rear(), location.internal());
                 Rectangle value = armorPanel.getLocationValueBounds(location.location(), location.rear(),
                       location.internal());
                 AffineTransform transform = new AffineTransform();
                 transform.translate(armorPanel.getX(), armorPanel.getY());
                 transform.scale(scale, scale);
-                Rectangle shapeBounds = shape == null ? null : transform.createTransformedShape(shape).getBounds();
                 Rectangle valueBounds = value == null ? null : transform.createTransformedShape(value).getBounds();
                 Point center = new Point(armorPanel.getX() + (int) Math.round(anchor.x * scale),
                       armorPanel.getY() + (int) Math.round(anchor.y * scale));
-                Rectangle badge = placeBadge(center, metrics.stringWidth(label) + 6, height, shapeBounds, valueBounds);
+                Rectangle badge = placeBadge(center, Math.max(26, metrics.stringWidth(label) + 8), height, valueBounds);
                 paintBadge(g, badge.x, badge.y, badge.width, height, label, damage.internal());
             }
             if (fallbackDamage > 0 || fallbackCritical) {
                 BadgeDamage fallback = new BadgeDamage(fallbackDamage, fallbackCritical);
                 String label = badgeLabel(fallback);
-                int width = metrics.stringWidth(label) + 6;
+                int width = Math.max(26, metrics.stringWidth(label) + 8);
                 paintBadge(g, armorPanel.getX() + (armorPanel.getWidth() - width) / 2, 0,
                       width, height, label, fallbackInternal);
             }
@@ -1103,14 +1111,9 @@ public final class DiceRevealDialog extends JDialog {
             g.setStroke(new BasicStroke(1.5f));
             g.drawRoundRect(x + 1, y + 1, Math.max(0, width - 2), height - 2, 8, 8);
             g.setColor(internal ? new Color(0xFF6B6B) : new Color(0xFFD166));
-            Graphics2D text = (Graphics2D) g.create();
             int textWidth = g.getFontMetrics().stringWidth(label);
-            double textScale = Math.min(1.0, Math.max(1, width - 6) / (double) Math.max(1, textWidth));
-            text.translate(x + width / 2.0, 0);
-            text.scale(textScale, 1);
-            text.drawString(label, -textWidth / 2, y + (height - g.getFontMetrics().getHeight()) / 2
+            g.drawString(label, x + (width - textWidth) / 2, y + (height - g.getFontMetrics().getHeight()) / 2
                   + g.getFontMetrics().getAscent());
-            text.dispose();
         }
 
         private static void paintExteriorOutline(Graphics2D graphics, Shape shape) {

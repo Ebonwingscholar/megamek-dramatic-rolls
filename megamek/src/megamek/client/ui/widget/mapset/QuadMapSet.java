@@ -228,11 +228,6 @@ public class QuadMapSet implements DisplayMapSet {
     }
 
     @Override
-    public Shape getLocationShape(int location, boolean rear, boolean internal) {
-        return MapSetGeometry.shape(areas, location + (internal ? INT_STRUCTURE_OFFSET : rear ? REAR_AREA_OFFSET : 0));
-    }
-
-    @Override
     public java.awt.Rectangle getLocationValueBounds(int location, boolean rear, boolean internal) {
         int index = location + (internal ? INT_STRUCTURE_OFFSET : rear ? REAR_AREA_OFFSET : 0);
         return index >= 0 && index < vLabels.length && vLabels[index] != null ? vLabels[index].getBounds() : null;

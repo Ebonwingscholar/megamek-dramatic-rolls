@@ -75,10 +75,6 @@ public interface DisplayMapSet {
         return null;
     }
 
-    default Shape getLocationShape(int location, boolean rear, boolean internal) {
-        return internal ? null : getArmorLocationShape(location, rear);
-    }
-
     default Rectangle getLocationValueBounds(int location, boolean rear, boolean internal) {
         return null;
     }

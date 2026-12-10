@@ -371,10 +371,6 @@ public class ArmorPanel extends PicMap {
         return displayedMapSet == null ? null : displayedMapSet.getLocationLabelAnchor(location, rear, internal);
     }
 
-    public Shape getLocationShape(int location, boolean rear, boolean internal) {
-        return displayedMapSet == null ? null : displayedMapSet.getLocationShape(location, rear, internal);
-    }
-
     public Rectangle getLocationValueBounds(int location, boolean rear, boolean internal) {
         return displayedMapSet == null ? null : displayedMapSet.getLocationValueBounds(location, rear, internal);
     }

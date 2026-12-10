@@ -28,6 +28,7 @@ import static org.mockito.Mockito.when;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.Point;
@@ -86,14 +87,51 @@ class DiceRevealQueueControllerTest {
     }
 
     @Test
-    void positionsPillsInsideLocationBoundsWithClearanceFromValues() {
-        Rectangle polygon = new Rectangle(20, 10, 22, 80);
+    void positionsPillsOnLabelsAndAboveValuesWithoutShrinking() {
         Rectangle value = new Rectangle(25, 30, 12, 12);
-        Rectangle above = DiceRevealDialog.placeBadge(new Point(39, 29), 30, 16, polygon, value);
-        assertTrue(above.x >= polygon.x && above.x + above.width <= polygon.x + polygon.width);
+        Rectangle above = DiceRevealDialog.placeBadge(new Point(39, 29), 30, 18, value);
+        assertEquals(30, above.width);
+        assertEquals(39, above.x + above.width / 2);
         assertTrue(above.y + above.height + 2 <= value.y);
-        Rectangle below = DiceRevealDialog.placeBadge(new Point(22, 43), 20, 16, polygon, value);
-        assertTrue(below.y >= value.y + value.height + 2);
+        Rectangle overlapping = DiceRevealDialog.placeBadge(new Point(22, 43), 26, 18, value);
+        assertEquals(22, overlapping.x + overlapping.width / 2);
+        assertTrue(overlapping.y + overlapping.height + 2 <= value.y);
+        assertEquals(new Rectangle(26, 11, 26, 18),
+              DiceRevealDialog.placeBadge(new Point(39, 20), 26, 18, null));
+    }
+
+    @Test
+    void boundsDialogSizeToAvailableArea() {
+        assertEquals(new Dimension(1180, 520),
+              DiceRevealDialog.boundedSize(new Dimension(1180, 520), new Dimension(1440, 900)));
+        assertEquals(new Dimension(720, 450),
+              DiceRevealDialog.boundedSize(new Dimension(1180, 520), new Dimension(720, 450)));
+        assertEquals(new Dimension(720, 450),
+              DiceRevealDialog.boundedSize(new Dimension(960, 460), new Dimension(720, 450)));
+    }
+
+    @Test
+    void restoresManuallyResizedDialog() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless(), "Dice Reveal dialog needs a display");
+        SwingUtilities.invokeAndWait(() -> {
+            ClientGUI clientGUI = mock(ClientGUI.class);
+            Game game = mock(Game.class);
+            when(game.getOptions()).thenReturn(mock(GameOptions.class));
+            DiceRevealDialog first = new DiceRevealDialog(clientGUI, game, () -> { }, () -> { });
+            Dimension limit = new Dimension((int) (first.getGraphicsConfiguration().getBounds().width * 0.9),
+                  (int) (first.getGraphicsConfiguration().getBounds().height * 0.9));
+            assertEquals(DiceRevealDialog.boundedSize(new Dimension(1180, 520), limit), first.getSize());
+            first.setSize(new Dimension(limit.width + 10, Math.min(480, limit.height)));
+            Dimension resized = first.getSize();
+            first.dispose();
+            DiceRevealDialog reopened = new DiceRevealDialog(clientGUI, game, () -> { }, () -> { }, resized);
+            try {
+                assertEquals(resized, reopened.getSize());
+                assertEquals(DiceRevealDialog.boundedSize(new Dimension(960, 460), limit), reopened.getMinimumSize());
+            } finally {
+                reopened.dispose();
+            }
+        });
     }
 
     @Test
@@ -115,9 +153,7 @@ class DiceRevealQueueControllerTest {
             assertNotEquals(front, map.getArmorValueAnchor(Mek.LOC_CENTER_TORSO, false));
             assertNotEquals(front, rear);
             assertNotEquals(front, internal);
-            assertNotNull(map.getLocationShape(Mek.LOC_LEFT_TORSO, false, false));
             assertNotNull(map.getLocationValueBounds(Mek.LOC_LEFT_TORSO, false, false));
-            assertNotNull(map.getLocationShape(Mek.LOC_LEFT_TORSO, false, true));
             assertNotNull(map.getLocationValueBounds(Mek.LOC_LEFT_TORSO, false, true));
             map.getContentGroup().translate(17, 23);
             assertEquals(new Point(front.x + 17, front.y + 23),
