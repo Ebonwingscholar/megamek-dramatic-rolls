@@ -283,7 +283,7 @@ public final class DiceRevealDialog extends JDialog {
                                   ? "" : step.eventLabel() + "  •  ")
                       + Messages.getString("DiceRevealDialog.targetNumber",
                       step.targetNumber())
-                      : Messages.getString("DiceRevealDialog.targetNumber", currentCard.getFirst().targetNumber()));
+                      : step.eventLabel());
             }
         }
         finalDie1 = step.die1();
@@ -606,9 +606,6 @@ public final class DiceRevealDialog extends JDialog {
         int nextFirst = randomFace(previousFirst);
         int previousSecond = secondDie.face();
         int nextSecond = randomFace(previousSecond);
-        if (nextFirst == previousFirst && nextSecond == previousSecond) {
-            nextSecond = randomFace(previousSecond);
-        }
         firstDie.setFace(nextFirst);
         secondDie.setFace(nextSecond);
     }

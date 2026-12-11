@@ -266,6 +266,33 @@ class DiceRevealQueueControllerTest {
     }
 
     @Test
+    void secondaryRollWithoutTargetDoesNotShowAttackTarget() throws Exception {
+        assumeFalse(GraphicsEnvironment.isHeadless(), "Dice Reveal dialog needs a display");
+        SwingUtilities.invokeAndWait(() -> {
+            ClientGUI clientGUI = mock(ClientGUI.class);
+            Game game = mock(Game.class);
+            when(game.getOptions()).thenReturn(mock(GameOptions.class));
+            DiceRevealDialog dialog = new DiceRevealDialog(clientGUI, game, () -> { }, () -> { });
+            try {
+                DiceRevealStep attack = new DiceRevealStep("Attacker", 1, "Laser", 5, 4, 3, true,
+                      "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                      DiceRevealStep.Kind.ATTACK, "", "");
+                DiceRevealStep roll = new DiceRevealStep("Target", 2, "[PSR]", 0, 2, 2, false,
+                      "Target", "", 2, List.of(), "", List.of(), List.of(), List.of(),
+                      DiceRevealStep.Kind.EVENT, "[PSR]", "Piloting roll");
+                dialog.showCard(List.of(attack, roll), 1, 1);
+                JButton next = findComponent(dialog, JButton.class, Messages.getString("DiceRevealDialog.nextButton"));
+                next.doClick();
+                next.doClick();
+                assertTrue(hasLabel(dialog, "[PSR]"));
+                assertFalse(hasLabel(dialog, Messages.getString("DiceRevealDialog.targetNumber", 5)));
+            } finally {
+                dialog.dispose();
+            }
+        });
+    }
+
+    @Test
     void ignoresOnlySearchlightDestructionRollDuringAttack() {
         Entity target = mockTarget(2, "Target", "Center Torso", "CT", 5, 10);
         Game game = mock(Game.class);
@@ -535,6 +562,23 @@ class DiceRevealQueueControllerTest {
         assertEquals(5, card.get(2).damageChanges().getFirst().armorDamage());
         assertEquals("1 location", card.get(3).eventText());
         assertFalse(card.get(3).hasRoll());
+    }
+
+    @Test
+    void tacMustBeASeparateWordInDamageReports() {
+        Entity target = mockTarget(2, "Attack Drone", "Center Torso", "CT", 5, 10);
+        Game game = mock(Game.class);
+        when(game.getEntity(2)).thenReturn(target);
+        for (String text : List.of("Attack Drone takes 5 damage to CT", "Target takes 5 damage to CT, TAC")) {
+            List<Report> reports = new ArrayList<>();
+            addWeaponAttack(reports, "Laser", 2);
+            reports.add(reportWithText(6065, text));
+            reports.add(armorRemainingReport(5));
+
+            List<DiceRevealStep> card = DiceRevealQueueController.extractCards(reports, game, java.util.Map.of())
+                  .getFirst();
+            assertEquals(text.endsWith("TAC"), card.getLast().damageChanges().getFirst().critical());
+        }
     }
 
     @Test

@@ -47,6 +47,7 @@ public final class DiceRevealQueueController {
           "rolls:\\s*(\\d+)(?:\\s*,\\s*(\\d+))?", Pattern.CASE_INSENSITIVE);
     private static final Pattern TARGET_NUMBER = Pattern.compile("needs\\s+(?:a\\s+)?([+-]?\\d+)",
           Pattern.CASE_INSENSITIVE);
+    private static final Pattern TAC = Pattern.compile("\\btac\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern DAMAGE_AMOUNT = Pattern.compile(
           "(?:takes\\s+(\\d+)\\s+damage|([0-9]+)\\s+internal damage)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ARMOR_REMAINING = Pattern.compile(
@@ -726,7 +727,7 @@ public final class DiceRevealQueueController {
         String lowerText = report.text().toLowerCase(Locale.ROOT);
         if ((isDamageReport(messageId) || messageId == 6071) &&
               (lowerText.contains("critical hit") || lowerText.contains("through armor critical")
-                    || lowerText.contains("tac"))) {
+                    || TAC.matcher(lowerText).find())) {
             return DiceRevealStep.EventType.CRITICAL;
         }
         return switch (messageId) {
