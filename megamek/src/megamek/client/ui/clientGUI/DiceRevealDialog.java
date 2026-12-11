@@ -283,7 +283,7 @@ public final class DiceRevealDialog extends JDialog {
                                   ? "" : step.eventLabel() + "  •  ")
                       + Messages.getString("DiceRevealDialog.targetNumber",
                       step.targetNumber())
-                      : Messages.getString("DiceRevealDialog.targetNumber", currentCard.getFirst().targetNumber()));
+                      : step.eventLabel());
             }
         }
         finalDie1 = step.die1();
